@@ -9,14 +9,18 @@
   body { font-family: system-ui, sans-serif; margin: 16px; background: #111; color: #ddd; }
   h1 { font-size: 20px; }
   .meta { color: #999; font-size: 13px; margin-bottom: 16px; }
-  .pair { margin-bottom: 28px; }
+  #app { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(520px, 100%), 1fr)); gap: 16px; }
+  .pair { margin-bottom: 0px; }
   .pair h2 { font-size: 16px; margin: 0 0 4px; }
   .latest { font-size: 13px; color: #bbb; margin-bottom: 6px; }
-  .panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+  .panels { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
   .panel { background: #1b1b1b; border: 1px solid #333; border-radius: 6px; padding: 8px; }
   .panel h3 { font-size: 13px; margin: 0 0 2px; color: #ccc; }
   .panel .vals { font-size: 12px; color: #999; margin-bottom: 4px; min-height: 15px; }
-  canvas { width: 100% !important; height: 180px !important; }
+  .main-chart-container canvas { width: 100% !important; height: 300px !important; }
+  .panel canvas { width: 100% !important; height: 220px !important; }
+  summary { cursor: pointer; color: #bbb; font-size: 13px; user-select: none; margin-top: 12px; }
+  summary:hover { color: #ddd; }
 </style>
 </head>
 <body>
@@ -119,32 +123,56 @@ async function main() {
       return vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : null;
     };
     const srcCount = [last.myfxbook, last.dukascopy].filter(v => v != null).length;
+    const labels = prs.map(r => shortTs(r.ts));
+    const price = prs.map(r => r.price);
+    const avgVal = avgOf(last);
+    const avgShortVal = avgVal == null ? null : 100 - avgVal;
+
     section.innerHTML =
       `<h2>${pair}</h2>` +
       `<div class="latest">Latest ${last.ts || "—"} / Price ${fmtPrice(pair, last.price)} / ` +
-      `Average long ${fmtPct(avgOf(last))} (${srcCount} source${srcCount === 1 ? "" : "s"})</div>` +
-      `<div class="panels"></div>`;
+      `Average long ${fmtPct(avgVal)} / Short ${fmtPct(avgShortVal)} (${srcCount} source${srcCount === 1 ? "" : "s"})</div>` +
+      `<div class="main-chart-container">` +
+        `<canvas class="main-canvas"></canvas>` +
+      `</div>` +
+      `<details>` +
+        `<summary>内訳</summary>` +
+        `<div class="panels">` +
+          `<div class="panel myfxbook-panel">` +
+            `<h3>Myfxbook</h3>` +
+            `<div class="vals">Long ${fmtPct(last.myfxbook)} / Short ${fmtPct(last.myfxbook == null ? null : 100 - last.myfxbook)}</div>` +
+            `<canvas class="sub-canvas"></canvas>` +
+          `</div>` +
+          `<div class="panel dukascopy-panel">` +
+            `<h3>Dukascopy</h3>` +
+            `<div class="vals">Long ${fmtPct(last.dukascopy)} / Short ${fmtPct(last.dukascopy == null ? null : 100 - last.dukascopy)}</div>` +
+            `<canvas class="sub-canvas"></canvas>` +
+          `</div>` +
+        `</div>` +
+      `</details>`;
+
     app.appendChild(section);
-    const panels = section.querySelector(".panels");
-    const labels = prs.map(r => shortTs(r.ts));
-    const price = prs.map(r => r.price);
-    const defs = [
-      { title: "Average", values: prs.map(avgOf),
-        latest: avgOf(last), note: `${srcCount} source${srcCount === 1 ? "" : "s"}` },
-      { title: "Myfxbook", values: prs.map(r => r.myfxbook), latest: last.myfxbook, note: "" },
-      { title: "Dukascopy", values: prs.map(r => r.dukascopy), latest: last.dukascopy, note: "" },
-    ];
-    for (const d of defs) {
-      const div = document.createElement("div");
-      div.className = "panel";
-      const short = d.latest == null ? null : 100 - d.latest;
-      div.innerHTML =
-        `<h3>${d.title}${d.note ? " (" + d.note + ")" : ""}</h3>` +
-        `<div class="vals">Long ${fmtPct(d.latest)} / Short ${fmtPct(short)}</div>` +
-        `<canvas></canvas>`;
-      panels.appendChild(div);
-      makeChart(div.querySelector("canvas"), labels, d.values, price);
-    }
+
+    // Immediately render main "Average" chart with 300px height configured via CSS
+    const mainCanvas = section.querySelector(".main-canvas");
+    makeChart(mainCanvas, labels, prs.map(avgOf), price);
+
+    // Deferred initialization logic for sub-charts on first toggle event
+    let detailChartsInitialized = false;
+    const details = section.querySelector("details");
+    details.addEventListener("toggle", () => {
+      if (details.open && !detailChartsInitialized) {
+        detailChartsInitialized = true;
+
+        const subCanvases = section.querySelectorAll(".sub-canvas");
+
+        // Myfxbook Chart
+        makeChart(subCanvases[0], labels, prs.map(r => r.myfxbook), price);
+
+        // Dukascopy Chart
+        makeChart(subCanvases[1], labels, prs.map(r => r.dukascopy), price);
+      }
+    });
   }
 }
 
