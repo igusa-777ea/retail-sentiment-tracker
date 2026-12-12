@@ -1,0 +1,45 @@
+name: collect
+
+on:
+  schedule:
+    # Hourly (UTC). Minute 5 instead of 0 to avoid the top-of-hour
+    # congestion; GitHub may still delay scheduled runs by minutes
+    # to tens of minutes. collector.py records the actual fetch time.
+    - cron: "5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Collect sentiment and price
+        run: python collector.py
+        env:
+          MYFXBOOK_EMAIL: ${{ secrets.MYFXBOOK_EMAIL }}
+          MYFXBOOK_PASSWORD: ${{ secrets.MYFXBOOK_PASSWORD }}
+
+      - name: Commit data if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/sentiment.csv
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "data: $(date -u +'%Y-%m-%dT%H:%MZ')"
+            git push
+          fi
