@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Retail Sentiment Tracker</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; background: #111; color: #ddd; }
+  h1 { font-size: 20px; }
+  .meta { color: #999; font-size: 13px; margin-bottom: 16px; }
+  .pair { margin-bottom: 28px; }
+  .pair h2 { font-size: 16px; margin: 0 0 4px; }
+  .latest { font-size: 13px; color: #bbb; margin-bottom: 6px; }
+  .panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+  .panel { background: #1b1b1b; border: 1px solid #333; border-radius: 6px; padding: 8px; }
+  .panel h3 { font-size: 13px; margin: 0 0 2px; color: #ccc; }
+  .panel .vals { font-size: 12px; color: #999; margin-bottom: 4px; min-height: 15px; }
+  canvas { width: 100% !important; height: 180px !important; }
+</style>
+</head>
+<body>
+<h1>Retail Sentiment Tracker</h1>
+<div class="meta" id="meta">loading…</div>
+<div id="app"></div>
+
+<script>
+const PAIRS = ["USDJPY","EURJPY","GBPJPY","AUDJPY","EURUSD","GBPUSD","AUDUSD","EURAUD","GBPAUD", "XAUUSD"];
+const MAX_BARS = 72;
+
+function parseCsv(text) {
+  const lines = text.trim().split(/\r?\n/);
+  const head = lines[0].split(",");
+  const idx = {};
+  head.forEach((h, i) => idx[h.trim()] = i);
+  const rows = [];
+  for (const line of lines.slice(1)) {
+    if (!line.trim()) continue;
+    const c = line.split(",");
+    const num = v => (v === undefined || v.trim() === "") ? null : parseFloat(v);
+    rows.push({
+      ts: c[idx.timestamp_jst],
+      pair: c[idx.pair],
+      myfxbook: num(c[idx.myfxbook_long_pct]),
+      dukascopy: num(c[idx.dukascopy_long_pct]),
+      price: num(c[idx.price_close]),
+    });
+  }
+  return rows;
+}
+
+function fmtPct(v) { return v == null ? "—" : v.toFixed(1) + "%"; }
+function fmtPrice(pair, v) {
+  if (v == null) return "—";
+  return pair.endsWith("JPY") || pair === "XAUUSD" ? v.toFixed(3) : v.toFixed(5);
+}
+function shortTs(ts) {
+  // "2026-12-12T11:05:00+09:00" -> "12/12 11:05"
+  const m = ts.match(/^\d{4}-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  return m ? `${m[1]}/${m[2]} ${m[3]}:${m[4]}` : ts;
+}
+
+function makeChart(canvas, labels, longPct, price) {
+  new Chart(canvas, {
+    data: {
+      labels,
+      datasets: [
+        {
+          type: "bar", label: "Long %", data: longPct,
+          backgroundColor: "rgba(80,160,255,0.55)", yAxisID: "y",
+          categoryPercentage: 0.9, barPercentage: 0.9,
+        },
+        {
+          type: "line", label: "Price (H1 close)", data: price,
+          borderColor: "#ffb74d", borderWidth: 1.5, pointRadius: 0,
+          spanGaps: true, yAxisID: "y1",
+        },
+      ],
+    },
+    options: {
+      animation: false, responsive: true, maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      scales: {
+        x: { ticks: { color: "#888", maxTicksLimit: 6, font: { size: 10 } },
+             grid: { color: "#2a2a2a" } },
+        y: { min: 0, max: 100, position: "left",
+             ticks: { color: "#8ab", font: { size: 10 } },
+             grid: { color: "#2a2a2a" },
+             title: { display: true, text: "Long %", color: "#8ab", font: { size: 10 } } },
+        y1: { position: "right",
+              ticks: { color: "#da9", font: { size: 10 } },
+              grid: { drawOnChartArea: false } },
+      },
+      plugins: { legend: { display: false } },
+    },
+  });
+}
+
+async function main() {
+  const res = await fetch("data/sentiment.csv", { cache: "no-store" });
+  if (!res.ok) throw new Error("CSV fetch failed: HTTP " + res.status);
+  const rows = parseCsv(await res.text());
+  const app = document.getElementById("app");
+  const meta = document.getElementById("meta");
+  if (!rows.length) { meta.textContent = "No data yet."; return; }
+  meta.textContent =
+    `Rows: ${rows.length} / Latest: ${rows[rows.length - 1].ts} / ` +
+    `Showing last ${MAX_BARS} hourly bars per pair. ` +
+    `Sources: Myfxbook Community Outlook, Dukascopy SWFX Sentiment Index. ` +
+    `Average = simple mean of available sources.`;
+
+  for (const pair of PAIRS) {
+    const prs = rows.filter(r => r.pair === pair).slice(-MAX_BARS);
+    const section = document.createElement("section");
+    section.className = "pair";
+    const last = prs[prs.length - 1] || {};
+    const avgOf = r => {
+      const vs = [r.myfxbook, r.dukascopy].filter(v => v != null);
+      return vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : null;
+    };
+    const srcCount = [last.myfxbook, last.dukascopy].filter(v => v != null).length;
+    section.innerHTML =
+      `<h2>${pair}</h2>` +
+      `<div class="latest">Latest ${last.ts || "—"} / Price ${fmtPrice(pair, last.price)} / ` +
+      `Average long ${fmtPct(avgOf(last))} (${srcCount} source${srcCount === 1 ? "" : "s"})</div>` +
+      `<div class="panels"></div>`;
+    app.appendChild(section);
+    const panels = section.querySelector(".panels");
+    const labels = prs.map(r => shortTs(r.ts));
+    const price = prs.map(r => r.price);
+    const defs = [
+      { title: "Average", values: prs.map(avgOf),
+        latest: avgOf(last), note: `${srcCount} source${srcCount === 1 ? "" : "s"}` },
+      { title: "Myfxbook", values: prs.map(r => r.myfxbook), latest: last.myfxbook, note: "" },
+      { title: "Dukascopy", values: prs.map(r => r.dukascopy), latest: last.dukascopy, note: "" },
+    ];
+    for (const d of defs) {
+      const div = document.createElement("div");
+      div.className = "panel";
+      const short = d.latest == null ? null : 100 - d.latest;
+      div.innerHTML =
+        `<h3>${d.title}${d.note ? " (" + d.note + ")" : ""}</h3>` +
+        `<div class="vals">Long ${fmtPct(d.latest)} / Short ${fmtPct(short)}</div>` +
+        `<canvas></canvas>`;
+      panels.appendChild(div);
+      makeChart(div.querySelector("canvas"), labels, d.values, price);
+    }
+  }
+}
+
+main().catch(e => {
+  document.getElementById("meta").textContent = "Error: " + e.message;
+});
+</script>
+</body>
+</html>
