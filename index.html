@@ -9,7 +9,8 @@
   body { font-family: system-ui, sans-serif; margin: 16px; background: #111; color: #ddd; }
   h1 { font-size: 20px; }
   .meta { color: #999; font-size: 13px; margin-bottom: 16px; }
-  #app { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(520px, 100%), 1fr)); gap: 16px; }
+  #app { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 700px) { #app { grid-template-columns: 1fr; } }
   .pair { margin-bottom: 0px; }
   .pair h2 { font-size: 16px; margin: 0 0 4px; }
   .latest { font-size: 13px; color: #bbb; margin-bottom: 6px; }
