@@ -216,34 +216,47 @@ def price_divisor(pair):
     return 1000 if pair.endswith("JPY") else 100000
 
 
-def fetch_h1_close(pair, hour_utc):
+def fetch_h1_close(pair, hour_utc, deadline=None):
+    # Fetch H1 close from Dukascopy. Network errors/503 are retried up to 5 times.
+    import time
+    import urllib.request
+    import urllib.error
+    import lzma
+    import struct
+
+    if deadline is not None and time.time() > deadline:
+        return None
+
     url = ("https://datafeed.dukascopy.com/datafeed/{}/{:04d}/{:02d}/{:02d}/"
            "{:02d}h_ticks.bi5").format(
                pair, hour_utc.year, hour_utc.month - 1, hour_utc.day,
                hour_utc.hour)
-    
+
+    retries = 5
+    delay = 2
     body = None
-    for attempt in range(3):
+    for attempt in range(retries):
+        if deadline is not None and time.time() > deadline:
+            return None
         try:
-            status, body = http_get(url, timeout=60)
+            status, body = http_get(url, timeout=15)
             break
         except urllib.error.HTTPError as e:
-            # HTTP 404 and HTTP 503 indicate no ticks during that hour, so return None immediately
-            if e.code in (404, 503):
+            if e.code == 404:
                 return None
-            if attempt < 2:
-                time.sleep(1)
-            else:
-                raise RuntimeError(f"HTTPError {e.code} after retries") from e
+            log(f"[{pair}] HTTPError {e.code} at {hour_utc.isoformat()} (Attempt {attempt+1}/{retries})")
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
-            if attempt < 2:
-                time.sleep(1)
-            else:
-                raise RuntimeError(f"Network error {type(e).__name__} after retries") from e
+            log(f"[{pair}] Network error {type(e).__name__} at {hour_utc.isoformat()} (Attempt {attempt+1}/{retries})")
+
+        if attempt < retries - 1:
+            if deadline is not None and (time.time() + delay) > deadline:
+                return None
+            time.sleep(delay)
+            delay *= 2
 
     if not body:
         return None
-        
+
     try:
         data = lzma.decompress(body, format=lzma.FORMAT_ALONE)
     except lzma.LZMAError:
@@ -252,7 +265,7 @@ def fetch_h1_close(pair, hour_utc):
     n = len(data) // 20
     if n == 0:
         return None
-        
+
     try:
         _ms, _ask, bid, _av, _bv = struct.unpack_from(">IIIff", data, (n - 1) * 20)
         return bid / price_divisor(pair)
@@ -261,45 +274,39 @@ def fetch_h1_close(pair, hour_utc):
 
 
 def fetch_prices(now_utc):
+    # Fetch prices for all PAIRS independently within a soft time budget of 480 seconds.
+    import time
+    from datetime import timedelta
+
+    start_time = time.time()
+    budget = 480.0
+    deadline = start_time + budget
+
     latest = now_utc.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
-    max_back = 96
+    prices = {}
+    found_pairs = set()
 
-    probe_close = None
-    offset = 0
-    try:
-        while offset <= max_back:
-            probe_close = fetch_h1_close("USDJPY", latest - timedelta(hours=offset))
-            if probe_close is not None:
+    for offset in range(97):
+        if len(found_pairs) == len(PAIRS):
+            break
+        if time.time() > deadline:
+            log("price: time budget exceeded during fetch")
+            break
+
+        target_hour = latest - timedelta(hours=offset)
+        for pair in PAIRS:
+            if pair in found_pairs:
+                continue
+            if time.time() > deadline:
                 break
-            offset += 1
-    except RuntimeError as e:
-        log(f"price: probe failed due to RuntimeError: {e}")
-        return {}
 
-    if probe_close is None:
-        log("price: no USDJPY ticks found within 96h; all prices missing")
-        return {}
-
-    prices = {"USDJPY": probe_close}
-    for pair in PAIRS:
-        if pair == "USDJPY":
-            continue
-        close = None
-        try:
-            for extra in range(0, 7):
-                close = fetch_h1_close(pair, latest - timedelta(hours=offset + extra))
-                if close is not None:
-                    log(f"price {pair}: {close} (hour offset {extra}h)")
-                    break
+            close = fetch_h1_close(pair, target_hour, deadline=deadline)
             if close is not None:
                 prices[pair] = close
-        except RuntimeError as e:
-            log(f"price {pair}: fetch failed due to RuntimeError: {e}")
-            continue
+                found_pairs.add(pair)
+                log(f"price {pair}: {close} (hour offset {offset}h)")
 
-    log(f"price: {len(prices)}/{len(PAIRS)} pairs "
-        f"(hour {(latest - timedelta(hours=offset)).isoformat()} UTC, "
-        f"walk-back {offset}h)")
+    log(f"price: {len(prices)}/{len(PAIRS)} pairs found")
     return prices
 
 
@@ -317,32 +324,181 @@ def fmt_price(pair, value):
     return f"{value:.5f}"
 
 
+def _hour_key(ts_str):
+    # Extracts YYYY-MM-DD HH from ISO / spaced timestamp strings
+    try:
+        ts_clean = ts_str.replace("T", " ").strip()
+        parts = ts_clean.split()
+        if len(parts) >= 2:
+            date_part = parts[0]
+            time_part = parts[1]
+            hour_part = time_part.split(":")[0]
+            return f"{date_part} {hour_part}"
+    except Exception:
+        pass
+    return ts_str
+
+def _apply_backfill(rows, current_key, prev_key, prices, myfxbook, dukascopy):
+    # Fills missing (empty) cells in existing rows with retrieved values
+    filled_count = 0
+    for row in rows:
+        if len(row) < 5:
+            continue
+        ts = row[0]
+        pair = row[1]
+        m_pct = row[2]
+        d_pct = row[3]
+        p_close = row[4]
+
+        row_key = _hour_key(ts)
+        if row_key == current_key or row_key == prev_key:
+            # Fill price
+            if (not p_close or p_close.strip() == "") and prices and prices.get(pair) is not None:
+                row[4] = fmt_price(pair, prices.get(pair))
+                filled_count += 1
+            # Fill myfxbook
+            if (not m_pct or m_pct.strip() == "") and myfxbook and myfxbook.get(pair) is not None:
+                row[2] = fmt_pct(myfxbook.get(pair))
+                filled_count += 1
+            # Fill dukascopy
+            if (not d_pct or d_pct.strip() == "") and dukascopy and dukascopy.get(pair) is not None:
+                row[3] = fmt_pct(dukascopy.get(pair))
+                filled_count += 1
+    return filled_count
+
 def main():
-    now_utc = datetime.now(timezone.utc)
-    timestamp_jst = now_utc.astimezone(JST).isoformat(timespec="seconds")
+    import datetime
+    import csv
 
-    myfxbook = fetch_myfxbook()
-    dukascopy = fetch_dukascopy_sentiment()
-    prices = fetch_prices(now_utc)
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    now_jst = now_utc.astimezone(JST)
+    timestamp_jst = now_jst.isoformat(timespec="seconds")
 
-    os.makedirs(os.path.dirname(CSV_PATH), exist_ok=True)
-    write_header = not os.path.exists(CSV_PATH) or os.path.getsize(CSV_PATH) == 0
-    with open(CSV_PATH, "a", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        if write_header:
-            writer.writerow(CSV_HEADER)
-        for pair in PAIRS:
-            writer.writerow([
-                timestamp_jst,
-                pair,
-                fmt_pct(myfxbook.get(pair)),
-                fmt_pct(dukascopy.get(pair)),
-                fmt_price(pair, prices.get(pair)),
-            ])
+    current_hour_key = f"{now_jst.strftime('%Y-%m-%d')} {now_jst.strftime('%H')}"
+    prev_jst = now_jst - datetime.timedelta(hours=1)
+    prev_hour_key = f"{prev_jst.strftime('%Y-%m-%d')} {prev_jst.strftime('%H')}"
 
-    print(f"{timestamp_jst} appended {len(PAIRS)} rows "
-          f"(myfxbook {len(myfxbook)}, dukascopy {len(dukascopy)}, "
-          f"price {len(prices)})")
+    # Read existing CSV
+    rows = []
+    header = None
+    csv_exists = os.path.exists(CSV_PATH) and os.path.getsize(CSV_PATH) > 0
+
+    if csv_exists:
+        with open(CSV_PATH, "r", encoding="utf-8") as f:
+            reader = csv.reader(f)
+            try:
+                header = next(reader)
+                rows = list(reader)
+            except StopIteration:
+                csv_exists = False
+
+    current_hour_rows = [row for row in rows if len(row) >= 2 and _hour_key(row[0]) == current_hour_key]
+    has_current_hour = len(current_hour_rows) > 0
+    
+    current_missing_cell = any((len(row) < 5 or any(not cell.strip() for cell in row[2:5])) for row in current_hour_rows)
+    
+    prev_hour_rows = [row for row in rows if len(row) >= 2 and _hour_key(row[0]) == prev_hour_key]
+    prev_missing_cell = any((len(row) < 5 or any(not cell.strip() for cell in row[2:5])) for row in prev_hour_rows)
+
+    # C-3-c: Everything is full. No actions needed.
+    if has_current_hour and len(current_hour_rows) >= 10 and not current_missing_cell and not prev_missing_cell:
+        log("[main] Current hour and previous hour are complete. Exiting.")
+        return 0
+
+    # Setup data placeholders
+    myfxbook = None
+    dukascopy = None
+    prices = None
+
+    # Determine what needs fetching
+    need_all_fetch = (not has_current_hour) or (len(current_hour_rows) < 10)
+    need_backfill = has_current_hour and (current_missing_cell or prev_missing_cell)
+
+    # Check if we should try backfilling myfxbook sentiment
+    # limit rule: current hour fill (jst.minute >= 57), previous hour fill (jst.minute < 12)
+    try_myfxbook_fill = False
+    if need_backfill:
+        current_missing_mfx = any((len(row) < 5 or not row[2].strip()) for row in current_hour_rows)
+        prev_missing_mfx = any((len(row) < 5 or not row[2].strip()) for row in prev_hour_rows)
+        if current_missing_mfx and now_jst.minute >= 57:
+            try_myfxbook_fill = True
+        if prev_missing_mfx and now_jst.minute < 12:
+            try_myfxbook_fill = True
+
+    # Execute fetches
+    if need_all_fetch:
+        try:
+            myfxbook = fetch_myfxbook()
+        except Exception as e:
+            log(f"[main] fetch_myfxbook error: {e}. continuing...")
+            myfxbook = {}
+        dukascopy = fetch_dukascopy_sentiment()
+        prices = fetch_prices(now_utc)
+    else:
+        # We only backfill
+        prices = fetch_prices(now_utc)
+        dukascopy = fetch_dukascopy_sentiment()
+        if try_myfxbook_fill:
+            try:
+                myfxbook = fetch_myfxbook()
+            except Exception as e:
+                log(f"[main] fetch_myfxbook error: {e}. continuing...")
+                myfxbook = {}
+
+    if need_backfill:
+        filled = _apply_backfill(rows, current_hour_key, prev_hour_key, prices, myfxbook, dukascopy)
+        if filled > 0:
+            log(f"[main] Backfilled {filled} cells. Saving changes.")
+            with open(CSV_PATH, "w", newline="", encoding="utf-8") as f:
+                writer = csv.writer(f)
+                if header:
+                    writer.writerow(header)
+                writer.writerows(rows)
+        else:
+            log("[main] Backfill executed, but no cells were modified.")
+
+    if need_all_fetch:
+        os.makedirs(os.path.dirname(CSV_PATH), exist_ok=True)
+        write_header = not os.path.exists(CSV_PATH) or os.path.getsize(CSV_PATH) == 0
+        
+        existing_pairs_for_hour = {row[1] for row in current_hour_rows}
+        new_rows_count = 0
+        
+        with open(CSV_PATH, "a", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            if write_header:
+                writer.writerow(CSV_HEADER)
+            for pair in PAIRS:
+                if pair in existing_pairs_for_hour:
+                    continue
+                m_val = myfxbook.get(pair) if myfxbook else None
+                d_val = dukascopy.get(pair) if dukascopy else None
+                p_val = prices.get(pair) if prices else None
+                
+                writer.writerow([
+                    timestamp_jst,
+                    pair,
+                    fmt_pct(m_val),
+                    fmt_pct(d_val),
+                    fmt_price(pair, p_val),
+                ])
+                new_rows_count += 1
+        log(f"[main] Added {new_rows_count} missing records to {CSV_PATH}")
+        
+        # Double-check backfill for prev_hour if anything was missing
+        if prev_missing_cell:
+            with open(CSV_PATH, "r", encoding="utf-8") as f:
+                reader = csv.reader(f)
+                header = next(reader)
+                rows = list(reader)
+            filled = _apply_backfill(rows, current_hour_key, prev_hour_key, prices, myfxbook, dukascopy)
+            if filled > 0:
+                with open(CSV_PATH, "w", newline="", encoding="utf-8") as f:
+                    writer = csv.writer(f)
+                    writer.writerow(header)
+                    writer.writerows(rows)
+                log(f"[main] Finalized standard run and filled {filled} cells for {prev_hour_key}")
+
     return 0
 
 
