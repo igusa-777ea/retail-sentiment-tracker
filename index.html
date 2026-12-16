@@ -143,8 +143,8 @@ async function render() {
 
     section.innerHTML =
       `<h2>${pair}</h2>` +
-      `<div class="latest">Latest ${last.ts || "—"} / Price ${fmtPrice(pair, last.price)} / ` +
-      `Average long ${fmtPct(avgVal)} / Short ${fmtPct(avgShortVal)} (${srcCount} source${srcCount === 1 ? "" : "s"})</div>` +
+      `<div class="latest">Price ${fmtPrice(pair, last.price)} / ` +
+      `Average long ${fmtPct(avgVal)} / Short ${fmtPct(avgShortVal)}</div>` +
       `<div class="main-chart-container">` +
         `<canvas class="main-canvas"></canvas>` +
       `</div>` +
