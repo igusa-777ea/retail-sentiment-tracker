@@ -298,6 +298,9 @@ def migrate_csv_rows(header, rows):
         return header, rows, False
     migrated = []
     for row in rows:
+        if len(row) >= len(CSV_HEADER):
+            migrated.append(list(row)[:len(CSV_HEADER)])
+            continue
         padded = (list(row) + [""] * len(OLD_CSV_HEADER))[:len(OLD_CSV_HEADER)]
         migrated.append(padded[:4] + ["", ""] + [padded[4]])
     return list(CSV_HEADER), migrated, True
@@ -493,6 +496,15 @@ def main():
                 rows = list(reader)
             except StopIteration:
                 csv_exists = False
+
+    header, rows, migrated = migrate_csv_rows(header, rows)
+    if migrated:
+        with open(CSV_PATH, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(header)
+            writer.writerows(rows)
+        log("[main] Migrated CSV to fxssi/ig schema "
+            f"({len(rows)} existing rows kept).")
 
     current_hour_rows = [row for row in rows if len(row) >= 2 and _hour_key(row[0]) == current_hour_key]
     has_current_hour = len(current_hour_rows) > 0
