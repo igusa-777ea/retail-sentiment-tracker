@@ -48,6 +48,8 @@ function parseCsv(text) {
       pair: c[idx.pair],
       myfxbook: num(c[idx.myfxbook_long_pct]),
       dukascopy: num(c[idx.dukascopy_long_pct]),
+      fxssi: num(c[idx.fxssi_long_pct]),
+      ig: num(c[idx.ig_long_pct]),
       price: num(c[idx.price_close]),
     });
   }
@@ -111,7 +113,7 @@ async function main() {
   meta.textContent =
     `Rows: ${rows.length} / Latest: ${rows[rows.length - 1].ts} / ` +
     `Showing last ${MAX_BARS} hourly bars per pair. ` +
-    `Sources: Myfxbook Community Outlook, Dukascopy SWFX Sentiment Index. ` +
+      `Sources: FXSSI aggregated current ratio, IG client sentiment (rows before the switch fall back to Myfxbook / Dukascopy). ` +
     `Average = simple mean of available sources.`;
 
   for (const pair of PAIRS) {
@@ -120,10 +122,14 @@ async function main() {
     section.className = "pair";
     const last = prs[prs.length - 1] || {};
     const avgOf = r => {
-      const vs = [r.myfxbook, r.dukascopy].filter(v => v != null);
+      // FXSSI + IG average; rows from before the switch (both new columns
+      // empty) fall back to the legacy Myfxbook / Dukascopy average.
+      let vs = [r.fxssi, r.ig].filter(v => v != null);
+      if (!vs.length) vs = [r.myfxbook, r.dukascopy].filter(v => v != null);
       return vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : null;
     };
-    const srcCount = [last.myfxbook, last.dukascopy].filter(v => v != null).length;
+    const newSrcCount = [last.fxssi, last.ig].filter(v => v != null).length;
+    const srcCount = newSrcCount || [last.fxssi, last.ig].filter(v => v != null).length;
     const labels = prs.map(r => shortTs(r.ts));
     const price = prs.map(r => r.price);
     const avgVal = avgOf(last);
@@ -139,14 +145,14 @@ async function main() {
       `<details>` +
         `<summary>内訳</summary>` +
         `<div class="panels">` +
-          `<div class="panel myfxbook-panel">` +
-            `<h3>Myfxbook</h3>` +
-            `<div class="vals">Long ${fmtPct(last.myfxbook)} / Short ${fmtPct(last.myfxbook == null ? null : 100 - last.myfxbook)}</div>` +
+          `<div class="panel fxssi-panel">` +
+            `<h3>FXSSI</h3>` +
+            `<div class="vals">Long ${fmtPct(last.fxssi)} / Short ${fmtPct(last.fxssi == null ? null : 100 - last.fxssi)}</div>` +
             `<canvas class="sub-canvas"></canvas>` +
           `</div>` +
-          `<div class="panel dukascopy-panel">` +
-            `<h3>Dukascopy</h3>` +
-            `<div class="vals">Long ${fmtPct(last.dukascopy)} / Short ${fmtPct(last.dukascopy == null ? null : 100 - last.dukascopy)}</div>` +
+          `<div class="panel ig-panel">` +
+            `<h3>IG</h3>` +
+            `<div class="vals">Long ${fmtPct(last.ig)} / Short ${fmtPct(last.ig == null ? null : 100 - last.ig)}</div>` +
             `<canvas class="sub-canvas"></canvas>` +
           `</div>` +
         `</div>` +
@@ -167,11 +173,11 @@ async function main() {
 
         const subCanvases = section.querySelectorAll(".sub-canvas");
 
-        // Myfxbook Chart
-        makeChart(subCanvases[0], labels, prs.map(r => r.myfxbook), price);
+        // FXSSI Chart
+        makeChart(subCanvases[0], labels, prs.map(r => r.fxssi), price);
 
-        // Dukascopy Chart
-        makeChart(subCanvases[1], labels, prs.map(r => r.dukascopy), price);
+        // IG Chart
+        makeChart(subCanvases[1], labels, prs.map(r => r.ig), price);
       }
     });
   }
