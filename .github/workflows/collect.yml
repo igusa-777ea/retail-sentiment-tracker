@@ -29,8 +29,8 @@ jobs:
       - name: Collect sentiment and price
         run: python collector.py
         env:
-          MYFXBOOK_EMAIL: ${{ secrets.MYFXBOOK_EMAIL }}
-          MYFXBOOK_PASSWORD: ${{ secrets.MYFXBOOK_PASSWORD }}
+          TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
+        env:
 
       - name: Commit data if changed
         run: |
