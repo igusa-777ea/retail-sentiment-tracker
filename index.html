@@ -14,7 +14,7 @@
   [data-theme="dark"] {
     --bg: #111111; --fg: #dddddd; --muted: #999999; --sub: #bbbbbb;
     --panel-bg: #1b1b1b; --border: #333333; --grid: #2a2a2a;
-    --long: #22c55e; --price: #f87171; --midline: #9ca3af;
+    --long: #50a0ff; --price: #ffb74d; --midline: #ff3c3c;
   }
   body { font-family: system-ui, sans-serif; margin: 16px; background: var(--bg); color: var(--fg); }
   #theme-toggle { float: right; background: none; border: 1px solid var(--border); color: var(--fg);
@@ -114,7 +114,8 @@ function makeChart(canvas, labels, longPct, price) {
         },
         {
           type: "line", label: "50%", data: labels.map(() => 50),
-          borderColor: cssVar("--midline"), borderWidth: 1.5, borderDash: [6, 4],
+          borderColor: cssVar("--midline"), borderWidth: 1.5,
+          borderDash: document.documentElement.dataset.theme === "dark" ? [] : [6, 4],
           pointRadius: 0, yAxisID: "y",
         },
         {
