@@ -78,6 +78,11 @@ function makeChart(canvas, labels, longPct, price) {
           categoryPercentage: 0.9, barPercentage: 0.9,
         },
         {
+          type: "line", label: "50%", data: labels.map(() => 50),
+          borderColor: "rgba(255,60,60,0.9)", borderWidth: 1.5,
+          pointRadius: 0, yAxisID: "y",
+        },
+        {
           type: "line", label: "Price (H1 close)", data: price,
           borderColor: "#ffb74d", borderWidth: 1.5, pointRadius: 0,
           spanGaps: true, yAxisID: "y1",
