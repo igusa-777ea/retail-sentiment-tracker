@@ -41,5 +41,16 @@ jobs:
             echo "No changes to commit."
           else
             git commit -m "data: $(date -u +'%Y-%m-%dT%H:%MZ')"
-            git push
+            # Retry with rebase so a concurrent code push does not lose this row.
+            pushed=0
+            for i in 1 2 3 4 5; do
+              if git push; then pushed=1; break; fi
+              echo "push failed (attempt $i); rebasing and retrying"
+              git pull --rebase origin main || { git rebase --abort; sleep 5; }
+              sleep 5
+            done
+            if [ "$pushed" != "1" ]; then
+              echo "push failed after retries"
+              exit 1
+            fi
           fi
