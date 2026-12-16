@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Public Bias Wall</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --fg: #111827;
+      --tile-bg: #f5f5f5;
+      --border: #d1d5db;
+      --muted: #6b7280;
+      --long: #16a34a;
+      --short: #dc2626;
+      --price: #dc2626;
+      --midline: #666666;
+    }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      background-color: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    header {
+      padding: 0.5rem 1rem;
+      background-color: var(--tile-bg);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      height: 50px;
+      flex-shrink: 0;
+    }
+    h1 {
+      font-size: 1.25rem;
+      font-weight: bold;
+    }
+    #error-banner {
+      display: none;
+      background-color: #7f1d1d;
+      color: #fca5a5;
+      padding: 0.5rem 1rem;
+      font-size: 0.875rem;
+      text-align: center;
+      flex-shrink: 0;
+    }
+    #main-container {
+      flex: 1;
+      overflow: hidden;
+      position: relative;
+    }
+    /* Grid View */
+    .grid-view {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      grid-template-rows: repeat(2, 1fr);
+      gap: 0.5rem;
+      padding: 0.5rem;
+      height: 100%;
+      width: 100%;
+    }
+    .tile {
+      background-color: var(--tile-bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.5rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      cursor: pointer;
+      transition: transform 0.15s, border-color 0.15s;
+      height: 100%;
+      min-height: 0;
+    }
+    .tile:hover {
+      border-color: var(--muted);
+      transform: translateY(-1px);
+    }
+    .tile-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+    }
+    .pair-name {
+      font-size: 1.1rem;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+    }
+    .pair-price {
+      font-size: 0.85rem;
+      color: var(--price);
+      font-family: monospace;
+    }
+    .bias-value {
+      font-size: 1.75rem;
+      font-weight: 800;
+      text-align: center;
+      margin: 0.2rem 0;
+    }
+    .bar-container {
+      height: 10px;
+      background-color: var(--short);
+      border-radius: 5px;
+      position: relative;
+      overflow: hidden;
+      width: 100%;
+    }
+    .long-bar {
+      height: 100%;
+      background-color: var(--long);
+      transition: width 0.3s;
+    }
+    .midline-indicator {
+      position: absolute;
+      left: 50%;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background-color: var(--midline);
+      transform: translateX(-50%);
+    }
+    .chart-container {
+      flex: 1;
+      min-height: 0;
+      position: relative;
+      width: 100%;
+    }
+    /* Detail View */
+    .detail-view {
+      display: none;
+      flex-direction: column;
+      height: 100%;
+      padding: 1rem;
+      gap: 1rem;
+      overflow: hidden;
+    }
+    .detail-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+    .back-btn {
+      background: none;
+      border: 1px solid var(--border);
+      color: var(--fg);
+      padding: 0.4rem 0.8rem;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 0.9rem;
+      transition: background-color 0.2s;
+    }
+    .back-btn:hover {
+      background-color: var(--border);
+    }
+    .detail-meta {
+      display: flex;
+      align-items: baseline;
+      gap: 1.5rem;
+    }
+    .detail-pair {
+      font-size: 2rem;
+      font-weight: 800;
+    }
+    .detail-bias {
+      font-size: 2rem;
+      font-weight: 800;
+    }
+    .detail-price {
+      font-size: 1.25rem;
+      color: var(--price);
+      font-family: monospace;
+    }
+    .detail-chart-wrapper {
+      flex: 1;
+      position: relative;
+      width: 100%;
+      min-height: 0;
+      background-color: var(--tile-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1rem;
+    }
+    /* Responsive Adjustments */
+    @media (max-width: 700px) {
+      body {
+        height: auto;
+        overflow: auto;
+      }
+      #main-container {
+        overflow: visible;
+      }
+      .grid-view {
+        grid-template-columns: repeat(2, 1fr);
+        grid-template-rows: repeat(5, 1fr);
+        height: calc(100vh - 50px);
+        min-height: 750px;
+      }
+      .tile {
+        height: 100%;
+      }
+      .detail-view {
+        height: calc(100vh - 50px);
+        min-height: 500px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="error-banner"></div>
+  <header>
+    <h1>Public Bias Wall</h1>
+  </header>
+  <div id="main-container">
+    <!-- Grid View -->
+    <div id="grid-view" class="grid-view"></div>
+    <!-- Detail View -->
+    <div id="detail-view" class="detail-view">
+      <div class="detail-header">
+        <button class="back-btn" onclick="goBack()">← 一覧に戻る</button>
+        <div class="detail-meta">
+          <span id="detail-pair-name" class="detail-pair"></span>
+          <span id="detail-bias-val" class="detail-bias"></span>
+          <span id="detail-price-val" class="detail-price"></span>
+        </div>
+      </div>
+      <div class="detail-chart-wrapper">
+        <canvas id="detailChart"></canvas>
+      </div>
+    </div>
+  </div>
+  <script>
+    const PAIRS = ["USDJPY","EURJPY","GBPJPY","AUDJPY","EURUSD","GBPUSD","AUDUSD","EURAUD","GBPAUD","XAUUSD"];
+    const CSV_URL = "data/sentiment.csv";
+
+    let sentimentData = [];
+    let lastTimestamp = "";
+    let activePair = "";
+    let miniCharts = {};
+    let detailChartInstance = null;
+    function getCssVar(name) {
+      return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    }
+    function parseCsv(text) {
+      const rows = [];
+      const lines = text.split(/\r?\n/);
+      for (let i = 1; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line) continue;
+        const cols = line.split(',');
+        if (cols.length < 7) continue;
+
+        const myfxbook = cols[2] === "" ? null : parseFloat(cols[2]);
+        const dukascopy = cols[3] === "" ? null : parseFloat(cols[3]);
+        const fxssi = cols[4] === "" ? null : parseFloat(cols[4]);
+        const ig = cols[5] === "" ? null : parseFloat(cols[5]);
+        const price = cols[6] === "" ? null : parseFloat(cols[6]);
+        rows.push({
+          ts: cols[0],
+          pair: cols[1],
+          myfxbook,
+          dukascopy,
+          fxssi,
+          ig,
+          price
+        });
+      }
+      return rows;
+    }
+    function avgOf(r) {
+      if (r.fxssi === null && r.ig === null) {
+        if (r.myfxbook === null && r.dukascopy === null) return null;
+        const vals = [r.myfxbook, r.dukascopy].filter(v => v !== null);
+        return vals.reduce((a, b) => a + b, 0) / vals.length;
+      } else {
+        const vals = [r.fxssi, r.ig].filter(v => v !== null);
+        if (vals.length === 0) return null;
+        return vals.reduce((a, b) => a + b, 0) / vals.length;
+      }
+    }
+    function fmtPrice(p, pair) {
+      if (p === null) return "—";
+      if (pair.endsWith("JPY") || pair === "XAUUSD") {
+        return p.toFixed(3);
+      }
+      return p.toFixed(5);
+    }
+    function fmtPct(pct) {
+      if (pct === null) return "—";
+      return pct.toFixed(1) + "%";
+    }
+    async function loadData() {
+      try {
+        const res = await fetch(CSV_URL, { cache: "no-store" });
+        if (!res.ok) throw new Error("CSVの取得に失敗しました。");
+        const text = await res.text();
+        const parsed = parseCsv(text);
+        if (parsed.length === 0) throw new Error("データが空です。");
+
+        sentimentData = parsed;
+        const latestTs = parsed[parsed.length - 1].ts;
+
+        if (latestTs !== lastTimestamp) {
+          lastTimestamp = latestTs;
+          document.getElementById('error-banner').style.display = 'none';
+          render();
+        }
+      } catch (err) {
+        const banner = document.getElementById('error-banner');
+        banner.textContent = err.message || "エラーが発生しました。";
+        banner.style.display = 'block';
+      }
+    }
+    function getPairData(pair) {
+      return sentimentData.filter(d => d.pair === pair);
+    }
+    function render() {
+      const hash = window.location.hash.slice(1);
+      if (PAIRS.includes(hash)) {
+        activePair = hash;
+        showDetailView(hash);
+      } else {
+        activePair = "";
+        showGridView();
+      }
+    }
+    function showGridView() {
+      document.getElementById('grid-view').style.display = 'grid';
+      document.getElementById('detail-view').style.display = 'none';
+
+      const grid = document.getElementById('grid-view');
+      grid.innerHTML = '';
+      destroyMiniCharts();
+      PAIRS.forEach(pair => {
+        const pData = getPairData(pair);
+        const latest = pData[pData.length - 1] || { price: null, fxssi: null, ig: null, myfxbook: null, dukascopy: null };
+        const avg = avgOf(latest);
+        const tile = document.createElement('div');
+        tile.className = 'tile';
+        tile.onclick = () => window.location.hash = pair;
+        tile.innerHTML = `
+          <div class="tile-header">
+            <span class="pair-name">${pair}</span>
+            <span class="pair-price">${fmtPrice(latest.price, pair)}</span>
+          </div>
+          <div class="bias-value">${fmtPct(avg)}</div>
+          <div class="chart-container">
+            <canvas id="chart-${pair}"></canvas>
+          </div>
+        `;
+
+        grid.appendChild(tile);
+        renderMiniChart(pair, pData);
+      });
+    }
+    function destroyMiniCharts() {
+      Object.values(miniCharts).forEach(c => c.destroy());
+      miniCharts = {};
+    }
+    function renderMiniChart(pair, data) {
+      const ctx = document.getElementById(`chart-${pair}`).getContext('2d');
+      const limit = 168;
+      const dataset = data.slice(-limit);
+      const chartData = dataset.map(r => avgOf(r));
+
+      miniCharts[pair] = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: new Array(chartData.length).fill(''),
+          datasets: [{
+            data: chartData,
+            borderColor: getCssVar('--long'),
+            borderWidth: 1.5,
+            pointRadius: 0,
+            fill: false,
+            spanGaps: true
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: { enabled: false }
+          },
+          scales: {
+            x: { display: false },
+            y: {
+              display: false,
+              min: 0,
+              max: 100
+            }
+          },
+          animation: false
+        },
+        plugins: [{
+          id: 'midline',
+          afterDraw: (chart) => {
+            const {ctx, chartArea: {left, right}, scales: {y}} = chart;
+            ctx.save();
+            ctx.strokeStyle = getCssVar('--midline');
+            ctx.lineWidth = 1;
+            ctx.setLineDash([4, 4]);
+            const yVal = y.getPixelForValue(50);
+            ctx.beginPath();
+            ctx.moveTo(left, yVal);
+            ctx.lineTo(right, yVal);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }]
+      });
+    }
+    function showDetailView(pair) {
+      document.getElementById('grid-view').style.display = 'none';
+      document.getElementById('detail-view').style.display = 'flex';
+      destroyMiniCharts();
+      const pData = getPairData(pair);
+      const latest = pData[pData.length - 1] || { price: null, fxssi: null, ig: null, myfxbook: null, dukascopy: null };
+      const avg = avgOf(latest);
+      document.getElementById('detail-pair-name').textContent = pair;
+      document.getElementById('detail-bias-val').textContent = fmtPct(avg);
+      document.getElementById('detail-price-val').textContent = fmtPrice(latest.price, pair);
+      if (detailChartInstance) {
+        detailChartInstance.destroy();
+      }
+      const ctx = document.getElementById('detailChart').getContext('2d');
+      const dataset = pData.slice(-720);
+      const labels = dataset.map(r => r.ts);
+      const biasData = dataset.map(r => avgOf(r));
+      const priceData = dataset.map(r => r.price);
+      detailChartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: labels,
+          datasets: [
+            {
+              label: '平均ロング%',
+              data: biasData,
+              backgroundColor: getCssVar('--long') + '80',
+              yAxisID: 'y',
+              order: 2,
+              barPercentage: 0.85,
+              categoryPercentage: 0.85
+            },
+            {
+              label: '価格',
+              type: 'line',
+              data: priceData,
+              borderColor: getCssVar('--price'),
+              borderWidth: 2,
+              pointRadius: 0,
+              fill: false,
+              yAxisID: 'y1',
+              order: 1,
+              spanGaps: true
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false }
+          },
+          scales: {
+            x: {
+              display: false
+            },
+            y: {
+              type: 'linear',
+              position: 'left',
+              min: 0,
+              max: 100,
+              grid: {
+                color: getCssVar('--border')
+              },
+              ticks: {
+                color: getCssVar('--muted')
+              }
+            },
+            y1: {
+              type: 'linear',
+              position: 'right',
+              grace: '20%',
+              grid: {
+                drawOnChartArea: false
+              },
+              ticks: {
+                color: getCssVar('--price')
+              }
+            }
+          },
+          animation: false
+        },
+        plugins: [{
+          id: 'detailMidline',
+          afterDraw: (chart) => {
+            const {ctx, chartArea: {left, right}, scales: {y}} = chart;
+            ctx.save();
+            ctx.strokeStyle = getCssVar('--midline');
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([6, 4]);
+            const yVal = y.getPixelForValue(50);
+            ctx.beginPath();
+            ctx.moveTo(left, yVal);
+            ctx.lineTo(right, yVal);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }]
+      });
+    }
+    function goBack() {
+      window.location.hash = '';
+    }
+    window.addEventListener('hashchange', render);
+
+    // Initial execution and periodic fetch
+    loadData();
+    setInterval(loadData, 180000);
+  </script>
+</body>
+</html>
