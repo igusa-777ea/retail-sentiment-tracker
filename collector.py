@@ -2,31 +2,26 @@
 """Retail sentiment collector.
 
 One run fetches, for 9 FX pairs and Gold (XAUUSD):
-  - Myfxbook Community Outlook long %   (official API, credentials from env vars)
-  - Dukascopy SWFX Sentiment Index long % (widget API, no account)
+  - FXSSI aggregated current ratio long % (GBPAUD is not published)
+  - IG client sentiment long % (per-market page)
   - Latest completed H1 close (bid) from Dukascopy tick data (.bi5)
 
 and appends one row per pair to data/sentiment.csv.
 Missing values are written as empty fields; nothing is interpolated.
 Standard library only.
 
-Sources / endpoints (verified 2026-12-12):
-  Myfxbook : official API: GET /api/login.json then /api/get-community-outlook.json
-             Credentials come from MYFXBOOK_EMAIL / MYFXBOOK_PASSWORD env vars.
-             If either is unset, Myfxbook is skipped (empty fields).
-             Session ids and credentials are never logged.
-  Dukascopy sentiment:
-             Widget shell https://freeserv.dukascopy.com/2.0/?path=
-             realtime_sentiment_index/index&liquidity=consumers&type=swfx
-             embeds an API URI of the form
-             https://freeserv.dukascopy.com/2.0/api/?group=quotes
-               &method=realtimeSentimentIndex&enabled=true&key=<key>
-             The key is read from the shell page at runtime (it may
-             rotate); liquidity=consumers&type=swfx must be appended.
-             Response: JSON list of {"title": "USD/JPY", "long": "26.84",
-             "short": "73.16", ...} covering all 10 instruments with the
-             long/short breakdown (no net-value conversion needed).
-             A Referer header is required (403 without it).
+Sources / endpoints:
+  FXSSI    : GET https://fxssi.com/api/current-ratios
+             (Referer https://fxssi.com/tools/current-ratio,
+             X-Requested-With: XMLHttpRequest, browser-like User-Agent).
+             JSON pairs[SYMBOL].average is the aggregated long %.
+             GBPAUD is not published there, so it stays missing.
+  IG       : GET https://www.ig.com/en/forex/markets-forex/{slug}
+             (XAUUSD: /en/commodities/markets-commodities/spot-gold);
+             long % is read from the --long-percent CSS variable.
+             Each pair is fetched independently; failures stay missing.
+  Legacy   : myfxbook_long_pct / dukascopy_long_pct columns are kept for
+             history and frozen empty; those fetchers are no longer called.
   Dukascopy ticks:
              https://datafeed.dukascopy.com/datafeed/{SYMBOL}/{YYYY}/
              {MM}/{DD}/{HH}h_ticks.bi5   -- MM is 0-based (Dec = 11),
@@ -59,13 +54,16 @@ JST = timezone(timedelta(hours=9))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CSV_PATH = os.path.join(BASE_DIR, "data", "sentiment.csv")
 CSV_HEADER = ["timestamp_jst", "pair", "myfxbook_long_pct",
-              "dukascopy_long_pct", "price_close"]
+              "dukascopy_long_pct", "fxssi_long_pct", "ig_long_pct",
+              "price_close"]
+OLD_CSV_HEADER = ["timestamp_jst", "pair", "myfxbook_long_pct",
+                  "dukascopy_long_pct", "price_close"]
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 
 
-def http_get(url, referer=None, timeout=30):
+def http_get(url, referer=None, timeout=30, extra_headers=None):
     headers = {
         "User-Agent": UA,
         "Accept": "text/html,application/xhtml+xml,application/json,*/*;q=0.8",
@@ -73,6 +71,8 @@ def http_get(url, referer=None, timeout=30):
     }
     if referer:
         headers["Referer"] = referer
+    if extra_headers:
+        headers.update(extra_headers)
     req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.status, resp.read()
@@ -208,6 +208,100 @@ def fetch_dukascopy_sentiment():
     return result
 
 
+
+# ------------------------------------------------------------ FXSSI / IG
+
+FXSSI_URL = "https://fxssi.com/api/current-ratios"
+FXSSI_REFERER = "https://fxssi.com/tools/current-ratio"
+
+IG_SLUGS = {
+    "USDJPY": "usd-jpy", "EURJPY": "eur-jpy", "GBPJPY": "gbp-jpy",
+    "AUDJPY": "aud-jpy", "EURUSD": "eur-usd", "GBPUSD": "gbp-usd",
+    "AUDUSD": "aud-usd", "EURAUD": "eur-aud", "GBPAUD": "gbp-aud",
+}
+IG_URLS = {pair: f"https://www.ig.com/en/forex/markets-forex/{slug}"
+           for pair, slug in IG_SLUGS.items()}
+IG_URLS["XAUUSD"] = ("https://www.ig.com/en/commodities/"
+                     "markets-commodities/spot-gold")
+
+
+def fetch_fxssi():
+    # Aggregated long % from FXSSI. GBPAUD is not published -> missing.
+    # Retries 3 times; returns {} on failure.
+    for attempt in range(1, 4):
+        try:
+            status, body = http_get(
+                FXSSI_URL, referer=FXSSI_REFERER, timeout=30,
+                extra_headers={"X-Requested-With": "XMLHttpRequest"})
+            if status != 200:
+                raise RuntimeError(f"HTTP {status}")
+            data = json.loads(body.decode("utf-8", errors="replace"))
+            pairs = data.get("pairs", {}) if isinstance(data, dict) else {}
+            if not isinstance(pairs, dict):
+                raise RuntimeError("unexpected FXSSI payload")
+            result = {}
+            for pair in PAIRS:
+                if pair == "GBPAUD":
+                    continue  # not published by FXSSI; stays missing
+                entry = pairs.get(pair)
+                if isinstance(entry, dict) and "average" in entry:
+                    try:
+                        long_pct = float(entry["average"])
+                    except (TypeError, ValueError):
+                        continue
+                    if 0 <= long_pct <= 100:
+                        result[pair] = long_pct
+            log(f"fxssi: HTTP {status}, parsed {len(result)}/{len(PAIRS)} pairs")
+            return result
+        except Exception as e:  # noqa: BLE001
+            log(f"fxssi: attempt {attempt}/3 failed: {type(e).__name__}: {e}")
+            if attempt < 3:
+                time.sleep(2 * attempt)
+    return {}
+
+
+def fetch_ig():
+    # IG client sentiment long % per market page. Each pair is fetched
+    # independently (timeout 15s); failures stay missing.
+    result = {}
+    for pair in PAIRS:
+        url = IG_URLS.get(pair)
+        if not url:
+            continue
+        try:
+            status, body = http_get(url, timeout=15)
+            if status != 200:
+                log(f"ig {pair}: HTTP {status}")
+                continue
+            m = re.search(r"--long-percent:\s*(\d+(?:\.\d+)?)%",
+                          body.decode("utf-8", errors="replace"))
+            if not m:
+                log(f"ig {pair}: --long-percent not found")
+                continue
+            long_pct = float(m.group(1))
+            if 0 <= long_pct <= 100:
+                result[pair] = long_pct
+        except Exception as e:  # noqa: BLE001
+            log(f"ig {pair}: fetch failed: {type(e).__name__}: {e}")
+            continue
+    log(f"ig: parsed {len(result)}/{len(PAIRS)} pairs")
+    return result
+
+
+def migrate_csv_rows(header, rows):
+    # Old schema -> new schema: rewrite the header and pad existing rows
+    # with empty fxssi_long_pct / ig_long_pct before price_close.
+    # Returns (header, rows, migrated). Row count and values are preserved.
+    if header == CSV_HEADER:
+        return header, rows, False
+    if header != OLD_CSV_HEADER:
+        return header, rows, False
+    migrated = []
+    for row in rows:
+        padded = (list(row) + [""] * len(OLD_CSV_HEADER))[:len(OLD_CSV_HEADER)]
+        migrated.append(padded[:4] + ["", ""] + [padded[4]])
+    return list(CSV_HEADER), migrated, True
+
 # ------------------------------------------------------------------- price
 
 def price_divisor(pair):
@@ -338,31 +432,39 @@ def _hour_key(ts_str):
         pass
     return ts_str
 
-def _apply_backfill(rows, current_key, prev_key, prices, myfxbook, dukascopy):
+def _missing_target_cells(row):
+    # Empty-cell check for the live columns (fxssi, ig, price_close).
+    # The frozen myfxbook/dukascopy columns are ignored, and GBPAUD has
+    # no FXSSI value by design, so it never counts as missing there.
+    if len(row) < 7:
+        return True
+    if not row[4].strip() and row[1] != "GBPAUD":
+        return True
+    if not row[5].strip():
+        return True
+    if not row[6].strip():
+        return True
+    return False
+
+
+def _apply_backfill(rows, current_key, prev_key, prices, fxssi, ig):
     # Fills missing (empty) cells in existing rows with retrieved values
     filled_count = 0
     for row in rows:
-        if len(row) < 5:
-            continue
+        if len(row) < 7:
+            row.extend([''] * (7 - len(row)))
         ts = row[0]
         pair = row[1]
-        m_pct = row[2]
-        d_pct = row[3]
-        p_close = row[4]
-
         row_key = _hour_key(ts)
         if row_key == current_key or row_key == prev_key:
-            # Fill price
-            if (not p_close or p_close.strip() == "") and prices and prices.get(pair) is not None:
-                row[4] = fmt_price(pair, prices.get(pair))
+            if not row[6].strip() and prices and prices.get(pair) is not None:
+                row[6] = fmt_price(pair, prices.get(pair))
                 filled_count += 1
-            # Fill myfxbook
-            if (not m_pct or m_pct.strip() == "") and myfxbook and myfxbook.get(pair) is not None:
-                row[2] = fmt_pct(myfxbook.get(pair))
+            if not row[4].strip() and fxssi and fxssi.get(pair) is not None:
+                row[4] = fmt_pct(fxssi.get(pair))
                 filled_count += 1
-            # Fill dukascopy
-            if (not d_pct or d_pct.strip() == "") and dukascopy and dukascopy.get(pair) is not None:
-                row[3] = fmt_pct(dukascopy.get(pair))
+            if not row[5].strip() and ig and ig.get(pair) is not None:
+                row[5] = fmt_pct(ig.get(pair))
                 filled_count += 1
     return filled_count
 
@@ -395,10 +497,10 @@ def main():
     current_hour_rows = [row for row in rows if len(row) >= 2 and _hour_key(row[0]) == current_hour_key]
     has_current_hour = len(current_hour_rows) > 0
     
-    current_missing_cell = any((len(row) < 5 or any(not cell.strip() for cell in row[2:5])) for row in current_hour_rows)
+    current_missing_cell = any(_missing_target_cells(row) for row in current_hour_rows)
     
     prev_hour_rows = [row for row in rows if len(row) >= 2 and _hour_key(row[0]) == prev_hour_key]
-    prev_missing_cell = any((len(row) < 5 or any(not cell.strip() for cell in row[2:5])) for row in prev_hour_rows)
+    prev_missing_cell = any(_missing_target_cells(row) for row in prev_hour_rows)
 
     # C-3-c: Everything is full. No actions needed.
     if has_current_hour and len(current_hour_rows) >= 10 and not current_missing_cell and not prev_missing_cell:
@@ -406,47 +508,21 @@ def main():
         return 0
 
     # Setup data placeholders
-    myfxbook = None
-    dukascopy = None
+    fxssi = None
+    ig = None
     prices = None
 
     # Determine what needs fetching
     need_all_fetch = (not has_current_hour) or (len(current_hour_rows) < 10)
     need_backfill = has_current_hour and (current_missing_cell or prev_missing_cell)
 
-    # Check if we should try backfilling myfxbook sentiment
-    # limit rule: current hour fill (jst.minute >= 57), previous hour fill (jst.minute < 12)
-    try_myfxbook_fill = False
-    if need_backfill:
-        current_missing_mfx = any((len(row) < 5 or not row[2].strip()) for row in current_hour_rows)
-        prev_missing_mfx = any((len(row) < 5 or not row[2].strip()) for row in prev_hour_rows)
-        if current_missing_mfx and now_jst.minute >= 57:
-            try_myfxbook_fill = True
-        if prev_missing_mfx and now_jst.minute < 12:
-            try_myfxbook_fill = True
-
     # Execute fetches
-    if need_all_fetch:
-        try:
-            myfxbook = fetch_myfxbook()
-        except Exception as e:
-            log(f"[main] fetch_myfxbook error: {e}. continuing...")
-            myfxbook = {}
-        dukascopy = fetch_dukascopy_sentiment()
-        prices = fetch_prices(now_utc)
-    else:
-        # We only backfill
-        prices = fetch_prices(now_utc)
-        dukascopy = fetch_dukascopy_sentiment()
-        if try_myfxbook_fill:
-            try:
-                myfxbook = fetch_myfxbook()
-            except Exception as e:
-                log(f"[main] fetch_myfxbook error: {e}. continuing...")
-                myfxbook = {}
+    fxssi = fetch_fxssi()
+    ig = fetch_ig()
+    prices = fetch_prices(now_utc)
 
     if need_backfill:
-        filled = _apply_backfill(rows, current_hour_key, prev_hour_key, prices, myfxbook, dukascopy)
+        filled = _apply_backfill(rows, current_hour_key, prev_hour_key, prices, fxssi, ig)
         if filled > 0:
             log(f"[main] Backfilled {filled} cells. Saving changes.")
             with open(CSV_PATH, "w", newline="", encoding="utf-8") as f:
@@ -471,15 +547,17 @@ def main():
             for pair in PAIRS:
                 if pair in existing_pairs_for_hour:
                     continue
-                m_val = myfxbook.get(pair) if myfxbook else None
-                d_val = dukascopy.get(pair) if dukascopy else None
+                fxssi_val = fxssi.get(pair) if fxssi else None
+                ig_val = ig.get(pair) if ig else None
                 p_val = prices.get(pair) if prices else None
                 
                 writer.writerow([
                     timestamp_jst,
                     pair,
-                    fmt_pct(m_val),
-                    fmt_pct(d_val),
+                    '',  # myfxbook_long_pct: frozen
+                    '',  # dukascopy_long_pct: frozen
+                    fmt_pct(fxssi_val),
+                    fmt_pct(ig_val),
                     fmt_price(pair, p_val),
                 ])
                 new_rows_count += 1
@@ -491,7 +569,7 @@ def main():
                 reader = csv.reader(f)
                 header = next(reader)
                 rows = list(reader)
-            filled = _apply_backfill(rows, current_hour_key, prev_hour_key, prices, myfxbook, dukascopy)
+            filled = _apply_backfill(rows, current_hour_key, prev_hour_key, prices, fxssi, ig)
             if filled > 0:
                 with open(CSV_PATH, "w", newline="", encoding="utf-8") as f:
                     writer = csv.writer(f)
