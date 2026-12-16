@@ -6,27 +6,32 @@
 <title>Public Bias</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 16px; background: #111; color: #ddd; }
+  body { font-family: system-ui, sans-serif; margin: 16px; background: #fff; color: #111827; }
   h1 { font-size: 20px; }
-  .meta { color: #999; font-size: 13px; margin-bottom: 16px; }
+  .meta { color: #6b7280; font-size: 13px; margin-bottom: 16px; }
   #app { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   @media (max-width: 700px) { #app { grid-template-columns: 1fr; } }
   .pair { margin-bottom: 0px; }
-  .pair h2 { font-size: 16px; margin: 0 0 4px; }
-  .latest { font-size: 13px; color: #bbb; margin-bottom: 6px; }
+  .pair h2 { font-size: 16px; margin: 0 0 4px; cursor: pointer; }
+  .pair h2:hover { text-decoration: underline; }
+  .latest { font-size: 13px; color: #374151; margin-bottom: 6px; }
   .panels { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
-  .panel { background: #1b1b1b; border: 1px solid #333; border-radius: 6px; padding: 8px; }
-  .panel h3 { font-size: 13px; margin: 0 0 2px; color: #ccc; }
-  .panel .vals { font-size: 12px; color: #999; margin-bottom: 4px; min-height: 15px; }
+  .panel { background: #f5f5f5; border: 1px solid #d1d5db; border-radius: 6px; padding: 8px; }
+  .panel h3 { font-size: 13px; margin: 0 0 2px; color: #111827; }
+  .panel .vals { font-size: 12px; color: #6b7280; margin-bottom: 4px; min-height: 15px; }
   .main-chart-container canvas { width: 100% !important; height: 300px !important; }
+  #detail { display: none; }
+  #detail .detail-chart-container canvas { width: 100% !important; height: calc(100vh - 180px) !important; }
+  .back-btn { background: none; border: 1px solid #d1d5db; color: #111827; padding: 4px 12px; border-radius: 4px; cursor: pointer; font-size: 14px; margin-bottom: 8px; }
   .panel canvas { width: 100% !important; height: 220px !important; }
-  summary { cursor: pointer; color: #bbb; font-size: 13px; user-select: none; margin-top: 12px; }
-  summary:hover { color: #ddd; }
+  summary { cursor: pointer; color: #374151; font-size: 13px; user-select: none; margin-top: 12px; }
+  summary:hover { color: #111827; }
 </style>
 </head>
 <body>
 <h1>Public Bias</h1>
 <div class="meta" id="meta">loading…</div>
+<div id="detail"></div>
 <div id="app"></div>
 
 <script>
@@ -61,6 +66,12 @@ function fmtPrice(pair, v) {
   if (v == null) return "—";
   return pair.endsWith("JPY") || pair === "XAUUSD" ? v.toFixed(3) : v.toFixed(5);
 }
+function avgOf(r) {
+  let vs = [r.fxssi, r.ig].filter(v => v != null);
+  if (!vs.length) vs = [r.myfxbook, r.dukascopy].filter(v => v != null);
+  return vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : null;
+}
+let allRows = [];
 function shortTs(ts) {
   // "2026-12-12T11:05:00+09:00" -> "12/12 11:05"
   const m = ts.match(/^\d{4}-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
@@ -74,17 +85,17 @@ function makeChart(canvas, labels, longPct, price) {
       datasets: [
         {
           type: "bar", label: "Long %", data: longPct,
-          backgroundColor: "rgba(80,160,255,0.55)", yAxisID: "y",
+          backgroundColor: "rgba(22,163,74,0.55)", yAxisID: "y",
           categoryPercentage: 0.9, barPercentage: 0.9,
         },
         {
           type: "line", label: "50%", data: labels.map(() => 50),
-          borderColor: "rgba(255,60,60,0.9)", borderWidth: 1.5,
+          borderColor: "#666666", borderWidth: 1.5, borderDash: [6, 4],
           pointRadius: 0, yAxisID: "y",
         },
         {
           type: "line", label: "Price (H1 close)", data: price,
-          borderColor: "#ffb74d", borderWidth: 1.5, pointRadius: 0,
+          borderColor: "#dc2626", borderWidth: 1.5, pointRadius: 0,
           spanGaps: true, yAxisID: "y1",
         },
       ],
@@ -93,14 +104,14 @@ function makeChart(canvas, labels, longPct, price) {
       animation: false, responsive: true, maintainAspectRatio: false,
       interaction: { mode: "index", intersect: false },
       scales: {
-        x: { ticks: { color: "#888", maxTicksLimit: 6, font: { size: 10 } },
-             grid: { color: "#2a2a2a" } },
+        x: { ticks: { color: "#6b7280", maxTicksLimit: 6, font: { size: 10 } },
+             grid: { color: "#e5e7eb" } },
         y: { min: 0, max: 100, position: "left",
-             ticks: { color: "#8ab", font: { size: 10 } },
-             grid: { color: "#2a2a2a" },
-             title: { display: true, text: "Long %", color: "#8ab", font: { size: 10 } } },
+             ticks: { color: "#16a34a", font: { size: 10 } },
+             grid: { color: "#e5e7eb" },
+             title: { display: true, text: "Long %", color: "#16a34a", font: { size: 10 } } },
         y1: { position: "right", grace: "20%",
-              ticks: { color: "#da9", font: { size: 10 } },
+              ticks: { color: "#dc2626", font: { size: 10 } },
               grid: { drawOnChartArea: false } },
       },
       plugins: { legend: { display: false } },
@@ -112,6 +123,7 @@ async function render() {
   const res = await fetch("data/sentiment.csv", { cache: "no-store" });
   if (!res.ok) throw new Error("CSV fetch failed: HTTP " + res.status);
   const rows = parseCsv(await res.text());
+  allRows = rows;
   const app = document.getElementById("app");
   const meta = document.getElementById("meta");
   if (!rows.length) { meta.textContent = "No data yet."; return; }
@@ -142,7 +154,7 @@ async function render() {
     const avgShortVal = avgVal == null ? null : 100 - avgVal;
 
     section.innerHTML =
-      `<h2>${pair}</h2>` +
+      `<h2 onclick="location.hash='${pair}'">${pair}</h2>` +
       `<div class="latest">Price ${fmtPrice(pair, last.price)} / ` +
       `Average long ${fmtPct(avgVal)} / Short ${fmtPct(avgShortVal)}</div>` +
       `<div class="main-chart-container">` +
@@ -189,9 +201,37 @@ async function render() {
   }
 }
 
+function renderDetail(pair) {
+  const detail = document.getElementById("detail");
+  const app = document.getElementById("app");
+  const prs = allRows.filter(r => r.pair === pair).slice(-720);
+  const last = prs[prs.length - 1] || {};
+  const avgVal = avgOf(last);
+  detail.innerHTML =
+    `<button class="back-btn" onclick="location.hash=''">← 一覧に戻る</button>` +
+    `<h2 style="font-size:28px; margin:0 0 4px;">${pair}</h2>` +
+    `<div class="latest" style="font-size:18px;">Price ${fmtPrice(pair, last.price)} / Average long ${fmtPct(avgVal)}</div>` +
+    `<div class="detail-chart-container"><canvas id="detail-canvas"></canvas></div>`;
+  detail.style.display = "block";
+  app.style.display = "none";
+  makeChart(document.getElementById("detail-canvas"),
+            prs.map(r => shortTs(r.ts)), prs.map(avgOf), prs.map(r => r.price));
+}
+function applyHash() {
+  const hash = location.hash.slice(1);
+  if (PAIRS.includes(hash) && allRows.length) {
+    renderDetail(hash);
+  } else {
+    document.getElementById("detail").style.display = "none";
+    document.getElementById("app").style.display = "grid";
+  }
+}
+window.addEventListener("hashchange", applyHash);
+
 let latestTs = null;
 async function main() {
   await render();
+  applyHash();
   // Poll the CSV every 3 minutes; reload when a newer row appears.
   setInterval(async () => {
     try {
