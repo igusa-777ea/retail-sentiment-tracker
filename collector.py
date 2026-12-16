@@ -370,40 +370,106 @@ def fetch_h1_close(pair, hour_utc, deadline=None):
         return None
 
 
-def fetch_prices(now_utc):
-    # Fetch prices for all PAIRS independently within a soft time budget of 480 seconds.
-    import time
-    from datetime import timedelta
+def fetch_yahoo_prices(now_utc) -> dict:
+    import json
+    # 対象バー開始時刻 = now_utc を時に切り捨てて1時間引いた時刻
+    target_time = now_utc.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
+    target_timestamp = int(target_time.timestamp())
 
-    start_time = time.time()
-    budget = 480.0
-    deadline = start_time + budget
-
-    latest = now_utc.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
     prices = {}
-    found_pairs = set()
+    yahoo_pairs = [p for p in PAIRS if p != 'XAUUSD']
 
-    for offset in range(97):
-        if len(found_pairs) == len(PAIRS):
-            break
-        if time.time() > deadline:
-            log("price: time budget exceeded during fetch")
-            break
-
-        target_hour = latest - timedelta(hours=offset)
-        for pair in PAIRS:
-            if pair in found_pairs:
+    for pair in yahoo_pairs:
+        try:
+            url = f"https://query1.finance.yahoo.com/v8/finance/chart/{pair}=X?interval=60m&range=5d"
+            status, body = http_get(url)
+            if status != 200:
+                log(f"[Yahoo] Failed to fetch {pair}. Status: {status}")
                 continue
-            if time.time() > deadline:
+
+            data = json.loads(body.decode('utf-8'))
+            result = data.get('chart', {}).get('result', [])
+            if not result:
+                continue
+
+            timestamps = result[0].get('timestamp', [])
+            indicators = result[0].get('indicators', {})
+            quote_list = indicators.get('quote', [])
+            if not quote_list:
+                continue
+            closes = quote_list[0].get('close', [])
+
+            # 一致するタイムスタンプを検索
+            for idx, ts in enumerate(timestamps):
+                if ts == target_timestamp:
+                    if idx < len(closes) and closes[idx] is not None:
+                        prices[pair] = float(closes[idx])
+                    break
+        except Exception as e:
+            log(f"[Yahoo] Error processing {pair}: {e}")
+
+    log(f"[Yahoo] Fetched prices: {prices}")
+    return prices
+
+
+def fetch_twelvedata_gold(now_utc):
+    import os
+    import json
+
+    api_key = os.environ.get('TWELVEDATA_API_KEY')
+    if not api_key:
+        return None
+
+    target_time = now_utc.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
+    target_str = target_time.strftime("%Y-%m-%d %H:%M:%S")
+
+    try:
+        url = f"https://api.twelvedata.com/time_series?symbol=XAU/USD&interval=1h&outputsize=100&timezone=UTC&apikey={api_key}"
+        status, body = http_get(url)
+        if status != 200:
+            log(f"[TwelveData] HTTP status: {status}")
+            return None
+
+        data = json.loads(body.decode('utf-8'))
+        if data.get("status") == "error":
+            log(f"[TwelveData] Error: code={data.get('code')}, message={data.get('message')}")
+            return None
+
+        values = data.get('values', [])
+        for val in values:
+            if val.get('datetime') == target_str:
+                close_val = val.get('close')
+                if close_val is not None:
+                    return float(close_val)
                 break
+    except Exception as e:
+        log(f"[TwelveData] Error processing: {e}")
 
-            close = fetch_h1_close(pair, target_hour, deadline=deadline)
-            if close is not None:
-                prices[pair] = close
-                found_pairs.add(pair)
-                log(f"price {pair}: {close} (hour offset {offset}h)")
+    return None
 
-    log(f"price: {len(prices)}/{len(PAIRS)} pairs found")
+
+def fetch_prices(now_utc) -> dict:
+    target_time = now_utc.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
+
+    # 1. Yahoo finance より取得 (XAUUSD以外)
+    prices = fetch_yahoo_prices(now_utc)
+
+    # 2. Twelvedata より XAUUSD の取得を試みる
+    gold = fetch_twelvedata_gold(now_utc)
+    if gold is not None:
+        prices['XAUUSD'] = gold
+
+    # 3. 未取得のペアを Dukascopy (fetch_h1_close) でフォールバック
+    for pair in PAIRS:
+        if pair not in prices:
+            try:
+                val = fetch_h1_close(pair, target_time)
+                if val is not None:
+                    prices[pair] = float(val)
+            except Exception as e:
+                log(f"[Fallback] Failed to fetch {pair} from Dukascopy: {e}")
+
+    log(f"price: {len(prices)}/10 pairs found")
     return prices
 
 
