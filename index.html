@@ -108,13 +108,14 @@ function makeChart(canvas, labels, longPct, price) {
   });
 }
 
-async function main() {
+async function render() {
   const res = await fetch("data/sentiment.csv", { cache: "no-store" });
   if (!res.ok) throw new Error("CSV fetch failed: HTTP " + res.status);
   const rows = parseCsv(await res.text());
   const app = document.getElementById("app");
   const meta = document.getElementById("meta");
   if (!rows.length) { meta.textContent = "No data yet."; return; }
+  latestTs = rows[rows.length - 1].ts;
   meta.textContent =
     `Rows: ${rows.length} / Latest: ${rows[rows.length - 1].ts} / ` +
     `Showing last ${MAX_BARS} hourly bars per pair. ` +
@@ -186,6 +187,21 @@ async function main() {
       }
     });
   }
+}
+
+let latestTs = null;
+async function main() {
+  await render();
+  // Poll the CSV every 3 minutes; reload when a newer row appears.
+  setInterval(async () => {
+    try {
+      const res = await fetch("data/sentiment.csv", { cache: "no-store" });
+      if (!res.ok) return;
+      const rows = parseCsv(await res.text());
+      const ts = rows.length ? rows[rows.length - 1].ts : null;
+      if (ts && latestTs && ts !== latestTs) location.reload();
+    } catch (e) { /* keep polling */ }
+  }, 180000);
 }
 
 main().catch(e => {
