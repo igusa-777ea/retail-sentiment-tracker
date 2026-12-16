@@ -6,29 +6,50 @@
 <title>Public Bias</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 16px; background: #fff; color: #111827; }
+  :root {
+    --bg: #ffffff; --fg: #111827; --muted: #6b7280; --sub: #374151;
+    --panel-bg: #f5f5f5; --border: #d1d5db; --grid: #e5e7eb;
+    --long: #16a34a; --price: #dc2626; --midline: #666666;
+  }
+  [data-theme="dark"] {
+    --bg: #111111; --fg: #dddddd; --muted: #999999; --sub: #bbbbbb;
+    --panel-bg: #1b1b1b; --border: #333333; --grid: #2a2a2a;
+    --long: #22c55e; --price: #f87171; --midline: #9ca3af;
+  }
+  body { font-family: system-ui, sans-serif; margin: 16px; background: var(--bg); color: var(--fg); }
+  #theme-toggle { float: right; background: none; border: 1px solid var(--border); color: var(--fg);
+                  padding: 4px 12px; border-radius: 4px; cursor: pointer; font-size: 14px; }
   h1 { font-size: 20px; }
-  .meta { color: #6b7280; font-size: 13px; margin-bottom: 16px; }
+  .meta { color: var(--muted); font-size: 13px; margin-bottom: 16px; }
   #app { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   @media (max-width: 700px) { #app { grid-template-columns: 1fr; } }
+  @media (min-width: 701px) {
+    #app { grid-template-columns: repeat(5, 1fr); grid-template-rows: 1fr 1fr;
+           height: calc(100vh - 120px); gap: 12px; }
+    .pair { display: flex; flex-direction: column; min-height: 0; }
+    .main-chart-container { flex: 1; min-height: 0; position: relative; }
+    .main-chart-container canvas { height: 100% !important; }
+    details { flex-shrink: 0; }
+  }
   .pair { margin-bottom: 0px; }
   .pair h2 { font-size: 16px; margin: 0 0 4px; cursor: pointer; }
   .pair h2:hover { text-decoration: underline; }
-  .latest { font-size: 13px; color: #374151; margin-bottom: 6px; }
+  .latest { font-size: 13px; color: var(--sub); margin-bottom: 6px; }
   .panels { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
-  .panel { background: #f5f5f5; border: 1px solid #d1d5db; border-radius: 6px; padding: 8px; }
-  .panel h3 { font-size: 13px; margin: 0 0 2px; color: #111827; }
-  .panel .vals { font-size: 12px; color: #6b7280; margin-bottom: 4px; min-height: 15px; }
+  .panel { background: var(--panel-bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
+  .panel h3 { font-size: 13px; margin: 0 0 2px; color: var(--fg); }
+  .panel .vals { font-size: 12px; color: var(--muted); margin-bottom: 4px; min-height: 15px; }
   .main-chart-container canvas { width: 100% !important; height: 300px !important; }
   #detail { display: none; }
   #detail .detail-chart-container canvas { width: 100% !important; height: calc(100vh - 180px) !important; }
-  .back-btn { background: none; border: 1px solid #d1d5db; color: #111827; padding: 4px 12px; border-radius: 4px; cursor: pointer; font-size: 14px; margin-bottom: 8px; }
+  .back-btn { background: none; border: 1px solid var(--border); color: var(--fg); padding: 4px 12px; border-radius: 4px; cursor: pointer; font-size: 14px; margin-bottom: 8px; }
   .panel canvas { width: 100% !important; height: 220px !important; }
-  summary { cursor: pointer; color: #374151; font-size: 13px; user-select: none; margin-top: 12px; }
-  summary:hover { color: #111827; }
+  summary { cursor: pointer; color: var(--sub); font-size: 13px; user-select: none; margin-top: 12px; }
+  summary:hover { color: var(--fg); }
 </style>
 </head>
 <body>
+<button id="theme-toggle" onclick="toggleTheme()">ダーク</button>
 <h1>Public Bias</h1>
 <div class="meta" id="meta">loading…</div>
 <div id="detail"></div>
@@ -78,6 +99,9 @@ function shortTs(ts) {
   return m ? `${m[1]}/${m[2]} ${m[3]}:${m[4]}` : ts;
 }
 
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
 function makeChart(canvas, labels, longPct, price) {
   new Chart(canvas, {
     data: {
@@ -85,17 +109,17 @@ function makeChart(canvas, labels, longPct, price) {
       datasets: [
         {
           type: "bar", label: "Long %", data: longPct,
-          backgroundColor: "rgba(22,163,74,0.55)", yAxisID: "y",
+          backgroundColor: cssVar("--long") + "8c", yAxisID: "y",
           categoryPercentage: 0.9, barPercentage: 0.9,
         },
         {
           type: "line", label: "50%", data: labels.map(() => 50),
-          borderColor: "#666666", borderWidth: 1.5, borderDash: [6, 4],
+          borderColor: cssVar("--midline"), borderWidth: 1.5, borderDash: [6, 4],
           pointRadius: 0, yAxisID: "y",
         },
         {
           type: "line", label: "Price (H1 close)", data: price,
-          borderColor: "#dc2626", borderWidth: 1.5, pointRadius: 0,
+          borderColor: cssVar("--price"), borderWidth: 1.5, pointRadius: 0,
           spanGaps: true, yAxisID: "y1",
         },
       ],
@@ -104,14 +128,14 @@ function makeChart(canvas, labels, longPct, price) {
       animation: false, responsive: true, maintainAspectRatio: false,
       interaction: { mode: "index", intersect: false },
       scales: {
-        x: { ticks: { color: "#6b7280", maxTicksLimit: 6, font: { size: 10 } },
-             grid: { color: "#e5e7eb" } },
+        x: { ticks: { color: cssVar("--muted"), maxTicksLimit: 6, font: { size: 10 } },
+             grid: { color: cssVar("--grid") } },
         y: { min: 0, max: 100, position: "left",
-             ticks: { color: "#16a34a", font: { size: 10 } },
-             grid: { color: "#e5e7eb" },
-             title: { display: true, text: "Long %", color: "#16a34a", font: { size: 10 } } },
+             ticks: { color: cssVar("--long"), font: { size: 10 } },
+             grid: { color: cssVar("--grid") },
+             title: { display: true, text: "Long %", color: cssVar("--long"), font: { size: 10 } } },
         y1: { position: "right", grace: "20%",
-              ticks: { color: "#dc2626", font: { size: 10 } },
+              ticks: { color: cssVar("--price"), font: { size: 10 } },
               grid: { drawOnChartArea: false } },
       },
       plugins: { legend: { display: false } },
@@ -227,6 +251,20 @@ function applyHash() {
   }
 }
 window.addEventListener("hashchange", applyHash);
+
+function applyThemeLabel() {
+  document.getElementById("theme-toggle").textContent =
+    document.documentElement.dataset.theme === "dark" ? "ホワイト" : "ダーク";
+}
+function toggleTheme() {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  localStorage.setItem("pb-theme", next);
+  location.reload();
+}
+if (localStorage.getItem("pb-theme") === "dark") {
+  document.documentElement.dataset.theme = "dark";
+}
+applyThemeLabel();
 
 let latestTs = null;
 async function main() {
