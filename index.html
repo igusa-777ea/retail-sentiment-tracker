@@ -333,10 +333,10 @@ function addClickWheelZoom(chart, el, maxTo, minFrom) {
       if (!vr) return;
       const tspan = vr.to - vr.from;
       const shift = tspan * 0.08 * (e.deltaY > 0 ? -1 : 1);
-      let from = vr.from + shift;
-      if (minFrom && from < minFrom) from = minFrom;
-      if (maxTo && from + tspan > maxTo) from = maxTo - tspan;
-      if (Math.abs(from - vr.from) < 60) return;
+      // Stop before crossing either edge; LWC narrows the span there.
+      if (shift < 0 && minFrom && vr.from + shift < minFrom) return;
+      if (shift > 0 && maxTo && vr.to + shift > maxTo) return;
+      const from = vr.from + shift;
       ts.setVisibleRange({ from, to: from + tspan });
     }
   }, { passive: false });
