@@ -516,7 +516,7 @@ def _missing_target_cells(row):
     return False
 
 
-def _apply_backfill(rows, current_key, prev_key, prices, fxssi, ig):
+def _apply_backfill(rows, hour_keys, prices, fxssi, ig):
     # Fills missing (empty) cells in existing rows with retrieved values
     filled_count = 0
     for row in rows:
@@ -525,7 +525,7 @@ def _apply_backfill(rows, current_key, prev_key, prices, fxssi, ig):
         ts = row[0]
         pair = row[1]
         row_key = _hour_key(ts)
-        if row_key == current_key or row_key == prev_key:
+        if row_key in hour_keys:
             if not row[6].strip() and prices and prices.get(pair) is not None:
                 row[6] = fmt_price(pair, prices.get(pair))
                 filled_count += 1
@@ -548,6 +548,12 @@ def main():
     current_hour_key = f"{now_jst.strftime('%Y-%m-%d')} {now_jst.strftime('%H')}"
     prev_jst = now_jst - datetime.timedelta(hours=1)
     prev_hour_key = f"{prev_jst.strftime('%Y-%m-%d')} {prev_jst.strftime('%H')}"
+    # Backfill window: current hour plus previous 3 hours, so two
+    # consecutive source failures (e.g. IG 403) still get filled.
+    backfill_keys = {
+        (now_jst - datetime.timedelta(hours=h)).strftime('%Y-%m-%d %H')
+        for h in range(4)
+    }
 
     # Read existing CSV
     rows = []
@@ -577,7 +583,8 @@ def main():
     
     current_missing_cell = any(_missing_target_cells(row) for row in current_hour_rows)
     
-    prev_hour_rows = [row for row in rows if len(row) >= 2 and _hour_key(row[0]) == prev_hour_key]
+    prev_hour_rows = [row for row in rows if len(row) >= 2 and _hour_key(row[0]) in backfill_keys
+                      and _hour_key(row[0]) != current_hour_key]
     prev_missing_cell = any(_missing_target_cells(row) for row in prev_hour_rows)
 
     # C-3-c: Everything is full. No actions needed.
@@ -600,7 +607,7 @@ def main():
     prices = fetch_prices(now_utc)
 
     if need_backfill:
-        filled = _apply_backfill(rows, current_hour_key, prev_hour_key, prices, fxssi, ig)
+        filled = _apply_backfill(rows, backfill_keys, prices, fxssi, ig)
         if filled > 0:
             log(f"[main] Backfilled {filled} cells. Saving changes.")
             with open(CSV_PATH, "w", newline="", encoding="utf-8") as f:
@@ -647,7 +654,7 @@ def main():
                 reader = csv.reader(f)
                 header = next(reader)
                 rows = list(reader)
-            filled = _apply_backfill(rows, current_hour_key, prev_hour_key, prices, fxssi, ig)
+            filled = _apply_backfill(rows, backfill_keys, prices, fxssi, ig)
             if filled > 0:
                 with open(CSV_PATH, "w", newline="", encoding="utf-8") as f:
                     writer = csv.writer(f)
