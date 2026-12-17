@@ -330,11 +330,14 @@ function addClickWheelZoom(chart, el, maxTo, minFrom) {
       // Wheel alone: scroll in time (down = toward the past).
       // At the latest bar, wheeling further right must not zoom.
       const vr = ts.getVisibleRange();
-      if (e.deltaY < 0 && maxTo && vr && vr.to >= maxTo - 60) return;
-      if (e.deltaY > 0 && minFrom && vr && vr.from <= minFrom + 60) return;
-      if (e.deltaY > 0 && r.from <= 0.5) return;
-      const shift = Math.max(1, span * 0.08) * (e.deltaY > 0 ? -1 : 1);
-      ts.setVisibleLogicalRange({ from: r.from + shift, to: r.to + shift });
+      if (!vr) return;
+      const tspan = vr.to - vr.from;
+      const shift = tspan * 0.08 * (e.deltaY > 0 ? -1 : 1);
+      let from = vr.from + shift;
+      if (minFrom && from < minFrom) from = minFrom;
+      if (maxTo && from + tspan > maxTo) from = maxTo - tspan;
+      if (Math.abs(from - vr.from) < 60) return;
+      ts.setVisibleRange({ from, to: from + tspan });
     }
   }, { passive: false });
 }
