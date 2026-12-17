@@ -41,6 +41,7 @@
   #detail .detail-chart-container { height: calc(100vh - 230px); }
   #detail .detail-chart-container canvas { width: 100% !important; height: 100% !important; }
   #price-chart { width: 100%; height: calc(100vh - 230px); margin-top: 8px; }
+  #bias-chart { width: 100%; height: calc(100vh - 230px); }
   .back-btn { background: none; border: 1px solid var(--border); color: var(--fg); padding: 4px 12px; border-radius: 4px; cursor: pointer; font-size: 14px; margin-bottom: 8px; }
   .panel canvas { width: 100% !important; height: 220px !important; }
   summary { cursor: pointer; color: var(--sub); font-size: 13px; user-select: none; margin-top: 12px; }
@@ -225,23 +226,117 @@ async function render() {
   }
 }
 
+let currentPair = null;
+function chartModeOn() { return localStorage.getItem("pb-chart") !== "off"; }
+function toggleChartMode() {
+  localStorage.setItem("pb-chart", chartModeOn() ? "off" : "on");
+  if (currentPair) renderDetail(currentPair);
+}
 function renderDetail(pair) {
+  currentPair = pair;
   const detail = document.getElementById("detail");
   const app = document.getElementById("app");
-  const prs = allRows.filter(r => r.pair === pair).slice(-720);
+  const all = allRows.filter(r => r.pair === pair);
+  const prs = all.slice(-720);
   const last = prs[prs.length - 1] || {};
   const avgVal = avgOf(last);
+  const on = chartModeOn();
   detail.innerHTML =
-    `<button class="back-btn" onclick="location.hash=''">← 一覧に戻る</button>` +
+    `<button class="back-btn" onclick="location.hash=''">← 一覧に戻る</button> ` +
+    `<button class="back-btn" onclick="toggleChartMode()">` +
+    (on ? "チャート非表示" : "チャート表示") + `</button>` +
     `<h2 style="font-size:28px; margin:0 0 4px;">${pair}</h2>` +
     `<div class="latest" style="font-size:18px;">Price ${fmtPrice(pair, last.price)} / Average long ${fmtPct(avgVal)}</div>` +
-    `<div class="detail-chart-container"><canvas id="detail-canvas"></canvas></div>` +
-    `<div id="price-chart"></div>`;
+    (on
+      ? `<div id="bias-chart"></div><div id="price-chart"></div>`
+      : `<div class="detail-chart-container"><canvas id="detail-canvas"></canvas></div>`);
   detail.style.display = "block";
   app.style.display = "none";
-  makeChart(document.getElementById("detail-canvas"),
-            prs.map(r => shortTs(r.ts)), prs.map(avgOf), prs.map(r => r.price));
-  renderPriceChart(pair);
+  if (!on) {
+    // Original spec: Bias only, last 720 hourly bars (~1 month).
+    makeChart(document.getElementById("detail-canvas"),
+              prs.map(r => shortTs(r.ts)), prs.map(avgOf), prs.map(r => r.price));
+    return;
+  }
+  // Chart mode: Bias (5 days visible, scrollable) synced with price chart.
+  (async () => {
+    const biasChart = renderBiasChart(all);
+    const priceChart = await renderPriceChart(pair);
+    if (biasChart && priceChart) syncCharts(biasChart, priceChart);
+  })();
+}
+function lwcOptions() {
+  return {
+    autoSize: true,
+    layout: { background: { color: cssVar("--bg") }, textColor: cssVar("--fg"),
+              attributionLogo: true },
+    grid: { vertLines: { color: cssVar("--grid") },
+            horzLines: { color: cssVar("--grid") } },
+    timeScale: { timeVisible: true, secondsVisible: false,
+                 borderColor: cssVar("--border"),
+                 tickMarkFormatter: (time, tickMarkType) => {
+                   const d = new Date(time * 1000);
+                   const f = opts => new Intl.DateTimeFormat("ja-JP",
+                     { timeZone: "Asia/Tokyo", ...opts }).format(d);
+                   if (tickMarkType === 0) return f({ year: "numeric" });
+                   if (tickMarkType === 1) return f({ month: "numeric" });
+                   if (tickMarkType === 2)
+                     return f({ month: "numeric", day: "numeric" });
+                   return f({ hour: "2-digit", minute: "2-digit",
+                              hourCycle: "h23" });
+                 } },
+    rightPriceScale: { borderColor: cssVar("--border") },
+    localization: {
+      timeFormatter: t => new Date(t * 1000).toLocaleString("ja-JP", {
+        timeZone: "Asia/Tokyo", month: "numeric", day: "numeric",
+        hour: "2-digit", minute: "2-digit" }),
+    },
+  };
+}
+function renderBiasChart(rows) {
+  const el = document.getElementById("bias-chart");
+  if (!el || typeof LightweightCharts === "undefined") return null;
+  const byTime = new Map();
+  for (const r of rows) {
+    const v = avgOf(r);
+    if (v == null) continue;
+    // Sentiment fetched at T belongs to the last completed bar.
+    const t = Math.floor(Date.parse(r.ts) / 3600000) * 3600 - 3600;
+    byTime.set(t, v);
+  }
+  const data = [...byTime.entries()].sort((a, b) => a[0] - b[0])
+    .map(([time, value]) => ({ time, value }));
+  if (!data.length) return null;
+  const chart = LightweightCharts.createChart(el, lwcOptions());
+  const hist = chart.addSeries(LightweightCharts.HistogramSeries, {
+    color: cssVar("--long") + "8c",
+    autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }),
+  });
+  hist.setData(data);
+  const mid = chart.addSeries(LightweightCharts.LineSeries, {
+    color: cssVar("--midline"), lineWidth: 1,
+    lineStyle: document.documentElement.dataset.theme === "dark" ? 0 : 2,
+    priceLineVisible: false, lastValueVisible: false,
+    crosshairMarkerVisible: false,
+    autoscaleInfoProvider: () => null,
+  });
+  mid.setData([{ time: data[0].time, value: 50 },
+               { time: data[data.length - 1].time, value: 50 }]);
+  const lastT = data[data.length - 1].time;
+  chart.timeScale().setVisibleRange({ from: lastT - 5 * 86400, to: lastT });
+  return chart;
+}
+function syncCharts(a, b) {
+  let syncing = false;
+  const link = (src, dst) => src.timeScale().subscribeVisibleTimeRangeChange(r => {
+    if (syncing || !r) return;
+    syncing = true;
+    dst.timeScale().setVisibleRange(r);
+    syncing = false;
+  });
+  link(a, b); link(b, a);
+  const r = a.timeScale().getVisibleRange();
+  if (r) b.timeScale().setVisibleRange(r);
 }
 
 // ---- Price chart (H1 candles + daily Pivot) below the Bias chart ----
@@ -291,36 +386,7 @@ async function renderPriceChart(pair) {
     return dow >= 1 && dow <= 5;
   });
   if (!bars.length) { el.textContent = "Price chart: no OHLC data yet."; return; }
-  const chart = LightweightCharts.createChart(el, {
-    autoSize: true,
-    layout: { background: { color: cssVar("--bg") }, textColor: cssVar("--fg"),
-              attributionLogo: true },
-    grid: { vertLines: { color: cssVar("--grid") },
-            horzLines: { color: cssVar("--grid") } },
-    timeScale: { timeVisible: true, secondsVisible: false,
-                 borderColor: cssVar("--border"),
-                 // Lightweight Charts renders axis ticks in UTC;
-                 // localization.timeFormatter only covers the crosshair.
-                 // Format ticks in JST explicitly (TickMarkType:
-                 // 0=Year, 1=Month, 2=DayOfMonth, 3=Time).
-                 tickMarkFormatter: (time, tickMarkType) => {
-                   const d = new Date(time * 1000);
-                   const f = opts => new Intl.DateTimeFormat("ja-JP",
-                     { timeZone: "Asia/Tokyo", ...opts }).format(d);
-                   if (tickMarkType === 0) return f({ year: "numeric" });
-                   if (tickMarkType === 1) return f({ month: "numeric" });
-                   if (tickMarkType === 2)
-                     return f({ month: "numeric", day: "numeric" });
-                   return f({ hour: "2-digit", minute: "2-digit",
-                              hourCycle: "h23" });
-                 } },
-    rightPriceScale: { borderColor: cssVar("--border") },
-    localization: {
-      timeFormatter: t => new Date(t * 1000).toLocaleString("ja-JP", {
-        timeZone: "Asia/Tokyo", month: "numeric", day: "numeric",
-        hour: "2-digit", minute: "2-digit" }),
-    },
-  });
+  const chart = LightweightCharts.createChart(el, lwcOptions());
   const candle = chart.addSeries(LightweightCharts.CandlestickSeries, {
     upColor: "#000000", downColor: "#ffffff",
     borderUpColor: "lime", borderDownColor: "lime",
@@ -409,7 +475,8 @@ async function renderPriceChart(pair) {
   candle.attachPrimitive(labelPrimitive);
   const n = bars.length;
   chart.timeScale().setVisibleRange({
-    from: bars[Math.max(0, n - 120)].time, to: bars[n - 1].time });
+    from: bars[n - 1].time - 5 * 86400, to: bars[n - 1].time });
+  return chart;
 }
 function applyHash() {
   const hash = location.hash.slice(1);
