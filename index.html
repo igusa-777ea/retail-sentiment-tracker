@@ -355,6 +355,7 @@ async function renderPriceChart(pair) {
   // segments across days (whitespace points do not break the line).
   // Limit to the last 90 trading days to bound the series count.
   const pivotDays = days.slice(-90);
+  const pivotLabels = [];
   for (const [name, color, fn] of levels) {
     for (let i = 1; i < pivotDays.length; i++) {
       const prev = pivotDays[i - 1], cur = pivotDays[i];
@@ -368,11 +369,40 @@ async function renderPriceChart(pair) {
       const pts = [{ time: cur.start, value: v }];
       if (cur.end > cur.start) pts.push({ time: cur.end, value: v });
       line.setData(pts);
-      LightweightCharts.createSeriesMarkers(line, [
-        { time: cur.end, position: "aboveBar", color,
-          shape: "circle", text: name }]);
+      pivotLabels.push({ time: cur.start, value: v, name, color });
     }
   }
+  // Text labels at the left end of each Pivot segment (no marker dots).
+  const labelPrimitive = {
+    _chart: null, _series: null,
+    attached(param) { this._chart = param.chart; this._series = param.series; },
+    detached() { this._chart = null; this._series = null; },
+    updateAllViews() {},
+    paneViews() {
+      const chart = this._chart, series = this._series;
+      return [{
+        zOrder: () => "top",
+        renderer: () => ({
+          draw: target => {
+            if (!chart || !series) return;
+            target.useMediaCoordinateSpace(scope => {
+              const ctx = scope.context;
+              ctx.font = "11px system-ui, sans-serif";
+              ctx.textBaseline = "bottom";
+              for (const lb of pivotLabels) {
+                const x = chart.timeScale().timeToCoordinate(lb.time);
+                const y = series.priceToCoordinate(lb.value);
+                if (x === null || y === null) continue;
+                ctx.fillStyle = lb.color;
+                ctx.fillText(lb.name, x + 2, y - 1);
+              }
+            });
+          },
+        }),
+      }];
+    },
+  };
+  candle.attachPrimitive(labelPrimitive);
   const n = bars.length;
   chart.timeScale().setVisibleRange({
     from: bars[Math.max(0, n - 120)].time, to: bars[n - 1].time });
