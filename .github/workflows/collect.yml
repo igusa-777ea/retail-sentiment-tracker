@@ -36,6 +36,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/sentiment.csv
+          git add data/ohlc.csv 2>/dev/null || true
           if git diff --cached --quiet; then
             echo "No changes to commit."
           else
