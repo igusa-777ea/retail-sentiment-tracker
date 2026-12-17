@@ -356,8 +356,6 @@ async function renderPriceChart(pair) {
   // Limit to the last 90 trading days to bound the series count.
   const pivotDays = days.slice(-90);
   for (const [name, color, fn] of levels) {
-    const markers = [];
-    let labelSeries = null;
     for (let i = 1; i < pivotDays.length; i++) {
       const prev = pivotDays[i - 1], cur = pivotDays[i];
       const p = (prev.high + prev.low + prev.close) / 3;
@@ -370,12 +368,10 @@ async function renderPriceChart(pair) {
       const pts = [{ time: cur.start, value: v }];
       if (cur.end > cur.start) pts.push({ time: cur.end, value: v });
       line.setData(pts);
-      labelSeries = line;
-      markers.push({ time: cur.end, position: "aboveBar", color,
-                     shape: "circle", text: name });
+      LightweightCharts.createSeriesMarkers(line, [
+        { time: cur.end, position: "aboveBar", color,
+          shape: "circle", text: name }]);
     }
-    if (labelSeries && markers.length)
-      LightweightCharts.createSeriesMarkers(labelSeries, markers);
   }
   const n = bars.length;
   chart.timeScale().setVisibleRange({
