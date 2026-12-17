@@ -280,7 +280,6 @@ function lwcOptions() {
     grid: { vertLines: { color: cssVar("--grid") },
             horzLines: { color: cssVar("--grid") } },
     timeScale: { timeVisible: true, secondsVisible: false,
-                 fixRightEdge: true,
                  borderColor: cssVar("--border"),
                  tickMarkFormatter: (time, tickMarkType) => {
                    const d = new Date(time * 1000);
@@ -307,20 +306,20 @@ function addClickWheelZoom(chart, el) {
   window.addEventListener("pointerup", () => down = false);
   el.addEventListener("wheel", e => {
     e.preventDefault();
-    const r = chart.timeScale().getVisibleRange();
+    const ts = chart.timeScale();
+    const r = ts.getVisibleLogicalRange();
     if (!r) return;
     const span = r.to - r.from;
     if (down) {
       // Click + wheel: zoom around the center.
       const factor = e.deltaY < 0 ? 0.85 : 1 / 0.85;
       const center = (r.from + r.to) / 2;
-      chart.timeScale().setVisibleRange({
+      ts.setVisibleLogicalRange({
         from: center - span * factor / 2, to: center + span * factor / 2 });
     } else {
       // Wheel alone: scroll in time (down = toward the past).
-      const shift = span * 0.08 * (e.deltaY > 0 ? -1 : 1);
-      chart.timeScale().setVisibleRange(
-        { from: r.from + shift, to: r.to + shift });
+      const shift = Math.max(1, span * 0.08) * (e.deltaY > 0 ? -1 : 1);
+      ts.setVisibleLogicalRange({ from: r.from + shift, to: r.to + shift });
     }
   }, { passive: false });
 }
