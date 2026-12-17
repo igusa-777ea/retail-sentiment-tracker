@@ -40,8 +40,8 @@
   #detail { display: none; }
   #detail .detail-chart-container { height: calc(100vh - 230px); }
   #detail .detail-chart-container canvas { width: 100% !important; height: 100% !important; }
-  #price-chart { width: 100%; height: calc(100vh - 230px); margin-top: 8px; }
-  #bias-chart { width: 100%; height: calc(100vh - 230px); }
+  #price-chart { width: 100%; height: calc(100vh - 300px); margin-top: 8px; }
+  #bias-chart { width: 100%; height: calc(100vh - 300px); }
   .back-btn { background: none; border: 1px solid var(--border); color: var(--fg); padding: 4px 12px; border-radius: 4px; cursor: pointer; font-size: 14px; margin-bottom: 8px; }
   .panel canvas { width: 100% !important; height: 220px !important; }
   summary { cursor: pointer; color: var(--sub); font-size: 13px; user-select: none; margin-top: 12px; }
@@ -268,6 +268,9 @@ function renderDetail(pair) {
 function lwcOptions() {
   return {
     autoSize: true,
+    // Mouse wheel scrolls the page, not the chart.
+    handleScroll: { mouseWheel: false },
+    handleScale: { mouseWheel: false },
     layout: { background: { color: cssVar("--bg") }, textColor: cssVar("--fg"),
               attributionLogo: true },
     grid: { vertLines: { color: cssVar("--grid") },
