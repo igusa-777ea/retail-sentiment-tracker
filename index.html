@@ -436,7 +436,9 @@ async function renderPriceChart(pair) {
     return dow >= 1 && dow <= 5;
   });
   if (!bars.length) { el.textContent = "Price chart: no OHLC data yet."; return; }
-  const chart = LightweightCharts.createChart(el, lwcOptions());
+  const opts = lwcOptions();
+  opts.handleScroll = { mouseWheel: false, pressedMouseMove: false };
+  const chart = LightweightCharts.createChart(el, opts);
   addClickWheelZoom(chart, el);
   const candle = chart.addSeries(LightweightCharts.CandlestickSeries, {
     upColor: "#000000", downColor: "#ffffff",
