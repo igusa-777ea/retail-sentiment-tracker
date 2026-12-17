@@ -366,8 +366,11 @@ async function renderPriceChart(pair) {
         lastValueVisible: false, crosshairMarkerVisible: false,
         autoscaleInfoProvider: () => null,
       });
-      const pts = [{ time: cur.start, value: v }];
-      if (cur.end > cur.start) pts.push({ time: cur.end, value: v });
+      // Extend the segment to the end of the trading day.
+      const dayEnd = i + 1 < pivotDays.length
+        ? pivotDays[i + 1].start : cur.start + 86400;
+      const pts = [{ time: cur.start, value: v },
+                   { time: Math.max(dayEnd, cur.end + 3600), value: v }];
       line.setData(pts);
       pivotLabels.push({ time: cur.start, value: v, name, color });
     }
