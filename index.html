@@ -367,8 +367,9 @@ async function renderPriceChart(pair) {
         autoscaleInfoProvider: () => null,
       });
       // Extend the segment to the end of the trading day.
-      const dayEnd = i + 1 < pivotDays.length
-        ? pivotDays[i + 1].start : cur.start + 86400;
+      const dayEnd = Math.min(
+        i + 1 < pivotDays.length ? pivotDays[i + 1].start : cur.start + 86400,
+        cur.start + 90000); // cap: do not stretch across weekends
       const pts = [{ time: cur.start, value: v },
                    { time: Math.max(dayEnd, cur.end + 3600), value: v }];
       line.setData(pts);
