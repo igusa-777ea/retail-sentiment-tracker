@@ -336,7 +336,7 @@ async function renderPriceChart(pair) {
         data.push({ time: days[i - 1].end + 1800 }); // gap
       data.push({ time: cur.start, value: v }, { time: cur.end, value: v });
       markers.push({ time: cur.end, position: "aboveBar", color,
-                     shape: "circle", text: name, size: 0 });
+                     shape: "circle", text: name });
     }
     const line = chart.addSeries(LightweightCharts.LineSeries, {
       color, lineWidth: 2, priceLineVisible: false,
