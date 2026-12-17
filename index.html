@@ -268,14 +268,15 @@ function renderDetail(pair) {
 function lwcOptions() {
   return {
     autoSize: true,
-    // Mouse wheel scrolls the page, not the chart.
-    handleScroll: { mouseWheel: false },
+    // Wheel scrolls the chart; zoom is click+wheel (custom handler).
+    handleScroll: { mouseWheel: true },
     handleScale: { mouseWheel: false },
     layout: { background: { color: cssVar("--bg") }, textColor: cssVar("--fg"),
               attributionLogo: true },
     grid: { vertLines: { color: cssVar("--grid") },
             horzLines: { color: cssVar("--grid") } },
     timeScale: { timeVisible: true, secondsVisible: false,
+                 fixRightEdge: true,
                  borderColor: cssVar("--border"),
                  tickMarkFormatter: (time, tickMarkType) => {
                    const d = new Date(time * 1000);
@@ -296,6 +297,22 @@ function lwcOptions() {
     },
   };
 }
+function addClickWheelZoom(chart, el) {
+  let down = false;
+  el.addEventListener("pointerdown", () => down = true);
+  window.addEventListener("pointerup", () => down = false);
+  el.addEventListener("wheel", e => {
+    if (!down) return;
+    e.preventDefault();
+    const r = chart.timeScale().getVisibleRange();
+    if (!r) return;
+    const span = r.to - r.from;
+    const factor = e.deltaY < 0 ? 0.85 : 1 / 0.85;
+    const center = (r.from + r.to) / 2;
+    chart.timeScale().setVisibleRange({
+      from: center - span * factor / 2, to: center + span * factor / 2 });
+  }, { passive: false });
+}
 function renderBiasChart(rows) {
   const el = document.getElementById("bias-chart");
   if (!el || typeof LightweightCharts === "undefined") return null;
@@ -312,6 +329,7 @@ function renderBiasChart(rows) {
     .map(([time, value]) => ({ time, value }));
   if (!data.length) return null;
   const chart = LightweightCharts.createChart(el, lwcOptions());
+  addClickWheelZoom(chart, el);
   const hist = chart.addSeries(LightweightCharts.HistogramSeries, {
     color: cssVar("--long") + "8c",
     autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }),
@@ -406,6 +424,7 @@ async function renderPriceChart(pair) {
   });
   if (!bars.length) { el.textContent = "Price chart: no OHLC data yet."; return; }
   const chart = LightweightCharts.createChart(el, lwcOptions());
+  addClickWheelZoom(chart, el);
   const candle = chart.addSeries(LightweightCharts.CandlestickSeries, {
     upColor: "#000000", downColor: "#ffffff",
     borderUpColor: "lime", borderDownColor: "lime",
