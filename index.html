@@ -300,7 +300,7 @@ function lwcOptions() {
     },
   };
 }
-function addClickWheelZoom(chart, el) {
+function addClickWheelZoom(chart, el, maxTo) {
   let down = false;
   el.addEventListener("pointerdown", () => down = true);
   window.addEventListener("pointerup", () => down = false);
@@ -318,6 +318,9 @@ function addClickWheelZoom(chart, el) {
         from: center - span * factor / 2, to: center + span * factor / 2 });
     } else {
       // Wheel alone: scroll in time (down = toward the past).
+      // At the latest bar, wheeling further right must not zoom.
+      const vr = ts.getVisibleRange();
+      if (e.deltaY < 0 && maxTo && vr && vr.to >= maxTo - 60) return;
       const shift = Math.max(1, span * 0.08) * (e.deltaY > 0 ? -1 : 1);
       ts.setVisibleLogicalRange({ from: r.from + shift, to: r.to + shift });
     }
@@ -339,7 +342,6 @@ function renderBiasChart(rows) {
     .map(([time, value]) => ({ time, value }));
   if (!data.length) return null;
   const chart = LightweightCharts.createChart(el, lwcOptions());
-  addClickWheelZoom(chart, el);
   const hist = chart.addSeries(LightweightCharts.HistogramSeries, {
     color: cssVar("--long") + "8c",
     autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }),
@@ -367,6 +369,7 @@ function renderBiasChart(rows) {
     chart.priceScale("left").applyOptions({ visible: true,
       borderColor: cssVar("--border") });
   }
+  addClickWheelZoom(chart, el, data[data.length - 1].time);
   chart.priceScale("right").applyOptions(
     { scaleMargins: { top: 0.05, bottom: 0.05 } });
   const lastT = data[data.length - 1].time;
@@ -439,7 +442,7 @@ async function renderPriceChart(pair) {
   const opts = lwcOptions();
   opts.handleScroll = { mouseWheel: false, pressedMouseMove: false };
   const chart = LightweightCharts.createChart(el, opts);
-  addClickWheelZoom(chart, el);
+  addClickWheelZoom(chart, el, bars[bars.length - 1].time);
   const candle = chart.addSeries(LightweightCharts.CandlestickSeries, {
     upColor: "#000000", downColor: "#ffffff",
     borderUpColor: "lime", borderDownColor: "lime",
