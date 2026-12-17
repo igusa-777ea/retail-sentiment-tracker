@@ -354,8 +354,15 @@ function renderBiasChart(rows) {
     if (v != null) byTime.set(t, v);
     if (r.price != null) priceByTime.set(t, r.price);
   }
-  const data = [...byTime.entries()].sort((a, b) => a[0] - b[0])
-    .map(([time, value]) => ({ time, value }));
+  const sorted = [...byTime.entries()].sort((a, b) => a[0] - b[0]);
+  // Fill missing hours with whitespace so logical index == time offset;
+  // otherwise range shifts near the edges narrow the span.
+  const data = [];
+  if (sorted.length) {
+    const m = new Map(sorted);
+    for (let t = sorted[0][0]; t <= sorted[sorted.length - 1][0]; t += 3600)
+      data.push(m.has(t) ? { time: t, value: m.get(t) } : { time: t });
+  }
   if (!data.length) return null;
   const chart = LightweightCharts.createChart(el, lwcOptions());
   const hist = chart.addSeries(LightweightCharts.HistogramSeries, {
