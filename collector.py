@@ -509,7 +509,7 @@ def _missing_target_cells(row):
         return True
     if not row[4].strip() and row[1] != "GBPAUD":
         return True
-    if not row[5].strip():
+    if not row[5].strip() and row[1] != "XAUUSD":
         return True
     if not row[6].strip():
         return True
