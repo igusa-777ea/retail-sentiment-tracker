@@ -337,8 +337,8 @@ function syncCharts(a, b) {
     syncing = false;
   });
   link(a, b); link(b, a);
-  const r = a.timeScale().getVisibleRange();
-  if (r) b.timeScale().setVisibleRange(r);
+  const r = b.timeScale().getVisibleRange();
+  if (r) a.timeScale().setVisibleRange(r);
 }
 
 // ---- Price chart (H1 candles + daily Pivot) below the Bias chart ----
