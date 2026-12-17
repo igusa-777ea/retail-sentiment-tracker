@@ -38,8 +38,8 @@
   .panel .vals { font-size: 12px; color: var(--muted); margin-bottom: 4px; min-height: 15px; }
   .main-chart-container canvas { width: 100% !important; height: 300px !important; }
   #detail { display: none; }
-  #detail .detail-chart-container canvas { width: 100% !important; height: calc((100vh - 290px) * 0.42) !important; }
-  #price-chart { width: 100%; height: calc((100vh - 290px) * 0.58); margin-top: 8px; }
+  #detail .detail-chart-container canvas { width: 100% !important; height: calc(100vh - 230px) !important; }
+  #price-chart { width: 100%; height: calc(100vh - 230px); margin-top: 8px; }
   .back-btn { background: none; border: 1px solid var(--border); color: var(--fg); padding: 4px 12px; border-radius: 4px; cursor: pointer; font-size: 14px; margin-bottom: 8px; }
   .panel canvas { width: 100% !important; height: 220px !important; }
   summary { cursor: pointer; color: var(--sub); font-size: 13px; user-select: none; margin-top: 12px; }
@@ -356,8 +356,9 @@ async function renderPriceChart(pair) {
       const prev = days[i - 1], cur = days[i];
       const p = (prev.high + prev.low + prev.close) / 3;
       const v = fn(p, prev.high - prev.low, prev.high, prev.low);
-      if (data.length && days[i - 1].end + 1800 < cur.start)
-        data.push({ time: days[i - 1].end + 1800 }); // gap
+      // Whitespace between days so Pivot segments never connect.
+      if (data.length && days[i - 1].end + 60 < cur.start)
+        data.push({ time: days[i - 1].end + 60 });
       data.push({ time: cur.start, value: v });
       if (cur.end > cur.start) data.push({ time: cur.end, value: v });
       markers.push({ time: cur.end, position: "aboveBar", color,
