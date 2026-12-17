@@ -38,7 +38,8 @@
   .panel .vals { font-size: 12px; color: var(--muted); margin-bottom: 4px; min-height: 15px; }
   .main-chart-container canvas { width: 100% !important; height: 300px !important; }
   #detail { display: none; }
-  #detail .detail-chart-container canvas { width: 100% !important; height: calc(100vh - 230px) !important; }
+  #detail .detail-chart-container { height: calc(100vh - 230px); }
+  #detail .detail-chart-container canvas { width: 100% !important; height: 100% !important; }
   #price-chart { width: 100%; height: calc(100vh - 230px); margin-top: 8px; }
   .back-btn { background: none; border: 1px solid var(--border); color: var(--fg); padding: 4px 12px; border-radius: 4px; cursor: pointer; font-size: 14px; margin-bottom: 8px; }
   .panel canvas { width: 100% !important; height: 220px !important; }
@@ -350,28 +351,31 @@ async function renderPriceChart(pair) {
     ["S4", "#ffa500", (p, r, h, l) => l - 3 * (h - p)],
     ["S5", "#ffa500", (p, r, h, l) => l - 4 * (h - p)],
   ];
+  // One series per day per level: a single series would connect the
+  // segments across days (whitespace points do not break the line).
+  // Limit to the last 90 trading days to bound the series count.
+  const pivotDays = days.slice(-90);
   for (const [name, color, fn] of levels) {
-    const data = [], markers = [];
-    for (let i = 1; i < days.length; i++) {
-      const prev = days[i - 1], cur = days[i];
+    const markers = [];
+    let labelSeries = null;
+    for (let i = 1; i < pivotDays.length; i++) {
+      const prev = pivotDays[i - 1], cur = pivotDays[i];
       const p = (prev.high + prev.low + prev.close) / 3;
       const v = fn(p, prev.high - prev.low, prev.high, prev.low);
-      // Whitespace between days so Pivot segments never connect.
-      if (data.length && days[i - 1].end + 60 < cur.start)
-        data.push({ time: days[i - 1].end + 60 });
-      data.push({ time: cur.start, value: v });
-      if (cur.end > cur.start) data.push({ time: cur.end, value: v });
+      const line = chart.addSeries(LightweightCharts.LineSeries, {
+        color, lineWidth: 2, priceLineVisible: false,
+        lastValueVisible: false, crosshairMarkerVisible: false,
+        autoscaleInfoProvider: () => null,
+      });
+      const pts = [{ time: cur.start, value: v }];
+      if (cur.end > cur.start) pts.push({ time: cur.end, value: v });
+      line.setData(pts);
+      labelSeries = line;
       markers.push({ time: cur.end, position: "aboveBar", color,
                      shape: "circle", text: name });
     }
-    const line = chart.addSeries(LightweightCharts.LineSeries, {
-      color, lineWidth: 2, priceLineVisible: false,
-      lastValueVisible: false, crosshairMarkerVisible: false,
-      // Keep Pivot extremes (R5/S5) out of autoscale so candles stay readable.
-      autoscaleInfoProvider: () => null,
-    });
-    line.setData(data);
-    LightweightCharts.createSeriesMarkers(line, markers);
+    if (labelSeries && markers.length)
+      LightweightCharts.createSeriesMarkers(labelSeries, markers);
   }
   const n = bars.length;
   chart.timeScale().setVisibleRange({
