@@ -360,11 +360,8 @@ function renderBiasChart(rows) {
   const data = [];
   if (sorted.length) {
     const m = new Map(sorted);
-    let last = sorted[0][1];
-    for (let t = sorted[0][0]; t <= sorted[sorted.length - 1][0]; t += 3600) {
-      if (m.has(t)) last = m.get(t);
-      data.push({ time: t, value: last });
-    }
+    for (let t = sorted[0][0]; t <= sorted[sorted.length - 1][0]; t += 3600)
+      data.push(m.has(t) ? { time: t, value: m.get(t) } : { time: t });
   }
   if (!data.length) return null;
   const chart = LightweightCharts.createChart(el, lwcOptions());
