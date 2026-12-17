@@ -297,12 +297,13 @@ function renderBiasChart(rows) {
   const el = document.getElementById("bias-chart");
   if (!el || typeof LightweightCharts === "undefined") return null;
   const byTime = new Map();
+  const priceByTime = new Map();
   for (const r of rows) {
-    const v = avgOf(r);
-    if (v == null) continue;
     // Sentiment fetched at T belongs to the last completed bar.
     const t = Math.floor(Date.parse(r.ts) / 3600000) * 3600 - 3600;
-    byTime.set(t, v);
+    const v = avgOf(r);
+    if (v != null) byTime.set(t, v);
+    if (r.price != null) priceByTime.set(t, r.price);
   }
   const data = [...byTime.entries()].sort((a, b) => a[0] - b[0])
     .map(([time, value]) => ({ time, value }));
@@ -322,6 +323,19 @@ function renderBiasChart(rows) {
   });
   mid.setData([{ time: data[0].time, value: 50 },
                { time: data[data.length - 1].time, value: 50 }]);
+  // Price line on the left scale, as in the original Bias chart.
+  const priceData = [...priceByTime.entries()].sort((a, b) => a[0] - b[0])
+    .map(([time, value]) => ({ time, value }));
+  if (priceData.length) {
+    const priceLine = chart.addSeries(LightweightCharts.LineSeries, {
+      color: cssVar("--price"), lineWidth: 2, priceScaleId: "left",
+      priceLineVisible: false, lastValueVisible: false,
+      crosshairMarkerVisible: false,
+    });
+    priceLine.setData(priceData);
+    chart.priceScale("left").applyOptions({ visible: true,
+      borderColor: cssVar("--border") });
+  }
   chart.priceScale("right").applyOptions(
     { scaleMargins: { top: 0.05, bottom: 0.05 } });
   const lastT = data[data.length - 1].time;
