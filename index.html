@@ -407,12 +407,11 @@ function syncCharts(a, b, maxTo, minFrom) {
     if (!r) return;
     // Ignore echoes of ranges we just applied (LWC fires async, and the
     // two charts convert time ranges differently, which narrows span).
-    if (applied && Math.abs(r.from - applied.from) < 7200 &&
-        Math.abs(r.to - applied.to) < 7200) return;
+    if (applied && Date.now() - applied.at < 600) return;
     if (maxTo && r.to > maxTo) r = { from: maxTo - (r.to - r.from), to: maxTo };
     if (minFrom && r.from < minFrom)
       r = { from: minFrom, to: minFrom + (r.to - r.from) };
-    applied = r;
+    applied = { ...r, at: Date.now() };
     dst.timeScale().setVisibleRange(r);
   });
   link(a, b); link(b, a);
