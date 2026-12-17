@@ -334,7 +334,8 @@ async function renderPriceChart(pair) {
       const v = fn(p, prev.high - prev.low, prev.high, prev.low);
       if (data.length && days[i - 1].end + 1800 < cur.start)
         data.push({ time: days[i - 1].end + 1800 }); // gap
-      data.push({ time: cur.start, value: v }, { time: cur.end, value: v });
+      data.push({ time: cur.start, value: v });
+      if (cur.end > cur.start) data.push({ time: cur.end, value: v });
       markers.push({ time: cur.end, position: "aboveBar", color,
                      shape: "circle", text: name });
     }
