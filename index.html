@@ -272,8 +272,9 @@ function lwcOptions() {
   return {
     autoSize: true,
     // Wheel scrolls the chart; zoom is click+wheel (custom handler).
-    handleScroll: { mouseWheel: true },
-    handleScale: { mouseWheel: false },
+    handleScroll: { mouseWheel: false },
+    handleScale: { mouseWheel: false,
+                   axisPressedMouseMove: { time: false, price: false } },
     layout: { background: { color: cssVar("--bg") }, textColor: cssVar("--fg"),
               attributionLogo: true },
     grid: { vertLines: { color: cssVar("--grid") },
@@ -305,15 +306,22 @@ function addClickWheelZoom(chart, el) {
   el.addEventListener("pointerdown", () => down = true);
   window.addEventListener("pointerup", () => down = false);
   el.addEventListener("wheel", e => {
-    if (!down) return;
     e.preventDefault();
     const r = chart.timeScale().getVisibleRange();
     if (!r) return;
     const span = r.to - r.from;
-    const factor = e.deltaY < 0 ? 0.85 : 1 / 0.85;
-    const center = (r.from + r.to) / 2;
-    chart.timeScale().setVisibleRange({
-      from: center - span * factor / 2, to: center + span * factor / 2 });
+    if (down) {
+      // Click + wheel: zoom around the center.
+      const factor = e.deltaY < 0 ? 0.85 : 1 / 0.85;
+      const center = (r.from + r.to) / 2;
+      chart.timeScale().setVisibleRange({
+        from: center - span * factor / 2, to: center + span * factor / 2 });
+    } else {
+      // Wheel alone: scroll in time (down = toward the past).
+      const shift = span * 0.08 * (e.deltaY > 0 ? -1 : 1);
+      chart.timeScale().setVisibleRange(
+        { from: r.from + shift, to: r.to + shift });
+    }
   }, { passive: false });
 }
 function renderBiasChart(rows) {
