@@ -611,6 +611,8 @@ def _missing_target_cells(row):
         return True
     if not row[6].strip():
         return True
+    if len(row) < 8 or not row[7].strip():
+        return True
     return False
 
 
