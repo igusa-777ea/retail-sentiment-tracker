@@ -342,6 +342,8 @@ async function renderPriceChart(pair) {
     const line = chart.addSeries(LightweightCharts.LineSeries, {
       color, lineWidth: 2, priceLineVisible: false,
       lastValueVisible: false, crosshairMarkerVisible: false,
+      // Keep Pivot extremes (R5/S5) out of autoscale so candles stay readable.
+      autoscaleInfoProvider: () => null,
     });
     line.setData(data);
     LightweightCharts.createSeriesMarkers(line, markers);
