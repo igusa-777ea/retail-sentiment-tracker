@@ -264,7 +264,7 @@ function renderDetail(pair) {
     const priceChart = await renderPriceChart(pair);
     if (biasChart && priceChart) {
       const r = priceChart.timeScale().getVisibleRange();
-      syncCharts(biasChart, priceChart, r ? r.to : null);
+      syncCharts(biasChart, priceChart, r ? r.to : null, biasMinFrom);
     }
   })();
 }
@@ -370,6 +370,7 @@ function renderBiasChart(rows) {
     chart.priceScale("left").applyOptions({ visible: true,
       borderColor: cssVar("--border") });
   }
+  biasMinFrom = data[0].time;
   addClickWheelZoom(chart, el, data[data.length - 1].time, data[0].time);
   chart.priceScale("right").applyOptions(
     { scaleMargins: { top: 0.05, bottom: 0.05 } });
@@ -377,12 +378,15 @@ function renderBiasChart(rows) {
   chart.timeScale().setVisibleRange({ from: lastT - 5 * 86400, to: lastT });
   return chart;
 }
-function syncCharts(a, b, maxTo) {
+let biasMinFrom = null;
+function syncCharts(a, b, maxTo, minFrom) {
   let syncing = false;
   const link = (src, dst) => src.timeScale().subscribeVisibleTimeRangeChange(r => {
     if (syncing || !r) return;
     // Never scroll past the latest bar (that reads as zooming).
     if (maxTo && r.to > maxTo) r = { from: maxTo - (r.to - r.from), to: maxTo };
+    if (minFrom && r.from < minFrom)
+      r = { from: minFrom, to: minFrom + (r.to - r.from) };
     syncing = true;
     src.timeScale().setVisibleRange(r);
     dst.timeScale().setVisibleRange(r);
@@ -443,7 +447,8 @@ async function renderPriceChart(pair) {
   const opts = lwcOptions();
   opts.handleScroll = { mouseWheel: false, pressedMouseMove: false };
   const chart = LightweightCharts.createChart(el, opts);
-  addClickWheelZoom(chart, el, bars[bars.length - 1].time, bars[0].time);
+  addClickWheelZoom(chart, el, bars[bars.length - 1].time,
+                    biasMinFrom || bars[0].time);
   const candle = chart.addSeries(LightweightCharts.CandlestickSeries, {
     upColor: "#000000", downColor: "#ffffff",
     borderUpColor: "lime", borderDownColor: "lime",
