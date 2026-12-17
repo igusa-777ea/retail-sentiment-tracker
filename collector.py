@@ -53,6 +53,10 @@ PAIRS = [
 JST = timezone(timedelta(hours=9))
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CSV_PATH = os.path.join(BASE_DIR, "data", "sentiment.csv")
+OHLC_PATH = os.path.join(BASE_DIR, "data", "ohlc.csv")
+OHLC_HEADER = ["bar_start_jst", "pair", "open", "high", "low", "close"]
+# OHLC bars collected during price fetching, upserted by fetch_prices.
+OHLC_BUFFER = []
 CSV_HEADER = ["timestamp_jst", "pair", "myfxbook_long_pct",
               "dukascopy_long_pct", "fxssi_long_pct", "ig_long_pct",
               "price_close"]
@@ -398,6 +402,17 @@ def fetch_yahoo_prices(now_utc) -> dict:
             if not quote_list:
                 continue
             closes = quote_list[0].get('close', [])
+            opens = quote_list[0].get('open', [])
+            highs = quote_list[0].get('high', [])
+            lows = quote_list[0].get('low', [])
+            for idx, ts in enumerate(timestamps):
+                if target_timestamp - 72 * 3600 <= ts <= target_timestamp:
+                    vals = [opens[idx] if idx < len(opens) else None,
+                            highs[idx] if idx < len(highs) else None,
+                            lows[idx] if idx < len(lows) else None,
+                            closes[idx] if idx < len(closes) else None]
+                    if all(v is not None for v in vals):
+                        OHLC_BUFFER.append((ts, pair, *vals))
 
             # 一致するタイムスタンプを検索
             for idx, ts in enumerate(timestamps):
@@ -436,6 +451,18 @@ def fetch_twelvedata_gold(now_utc):
             return None
 
         values = data.get('values', [])
+        import datetime as _dt
+        for val in values:
+            try:
+                _t = _dt.datetime.strptime(val.get('datetime', ''), "%Y-%m-%d %H:%M:%S")
+                _ts = int(_t.replace(tzinfo=timezone.utc).timestamp())
+                _target_ts = int(target_time.timestamp())
+                if _target_ts - 72 * 3600 <= _ts <= _target_ts:
+                    OHLC_BUFFER.append((_ts, 'XAUUSD', float(val['open']),
+                                        float(val['high']), float(val['low']),
+                                        float(val['close'])))
+            except Exception:
+                pass
         for val in values:
             if val.get('datetime') == target_str:
                 close_val = val.get('close')
@@ -470,7 +497,35 @@ def fetch_prices(now_utc) -> dict:
                 log(f"[Fallback] Failed to fetch {pair} from Dukascopy: {e}")
 
     log(f"price: {len(prices)}/10 pairs found")
+    upsert_ohlc()
     return prices
+
+
+def upsert_ohlc():
+    # Merge OHLC_BUFFER into data/ohlc.csv keyed by (bar_start_jst, pair).
+    if not OHLC_BUFFER:
+        return
+    import csv as _csv
+    import datetime as _dt
+    rows = {}
+    if os.path.exists(OHLC_PATH):
+        with open(OHLC_PATH, encoding="utf-8") as f:
+            for row in _csv.DictReader(f):
+                rows[(row["bar_start_jst"], row["pair"])] = row
+    for ts, pair, o, h, l, c in OHLC_BUFFER:
+        bar_jst = _dt.datetime.fromtimestamp(ts, timezone.utc).astimezone(JST)
+        key = (bar_jst.isoformat(timespec="seconds"), pair)
+        rows[key] = {"bar_start_jst": key[0], "pair": pair,
+                     "open": fmt_price(pair, o), "high": fmt_price(pair, h),
+                     "low": fmt_price(pair, l), "close": fmt_price(pair, c)}
+    OHLC_BUFFER.clear()
+    os.makedirs(os.path.dirname(OHLC_PATH), exist_ok=True)
+    with open(OHLC_PATH, "w", newline="", encoding="utf-8") as f:
+        writer = _csv.DictWriter(f, fieldnames=OHLC_HEADER)
+        writer.writeheader()
+        for key in sorted(rows):
+            writer.writerow(rows[key])
+    log(f"ohlc: {len(rows)} rows in {OHLC_PATH}")
 
 
 # --------------------------------------------------------------------- main
