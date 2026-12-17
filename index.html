@@ -320,6 +320,7 @@ function addClickWheelZoom(chart, el, maxTo, minFrom) {
     if (!r) return;
     const span = r.to - r.from;
     if (down) {
+      window.__pbZoomAt = Date.now();
       // Click + wheel: zoom around the center.
       const factor = e.deltaY < 0 ? 0.85 : 1 / 0.85;
       const center = (r.from + r.to) / 2;
@@ -390,12 +391,26 @@ function renderBiasChart(rows) {
 let biasMinFrom = null;
 function syncCharts(a, b, maxTo, minFrom) {
   let syncing = false;
+  let lastSpan = null;
   const link = (src, dst) => src.timeScale().subscribeVisibleTimeRangeChange(r => {
     if (syncing || !r) return;
     // Never scroll past the latest bar (that reads as zooming).
     if (maxTo && r.to > maxTo) r = { from: maxTo - (r.to - r.from), to: maxTo };
     if (minFrom && r.from < minFrom)
       r = { from: minFrom, to: minFrom + (r.to - r.from) };
+    // At either edge LWC shrinks the span instead of stopping; restore
+    // the previous span unless this is an intentional click+wheel zoom.
+    const span = r.to - r.from;
+    const zooming = Date.now() - (window.__pbZoomAt || 0) < 300;
+    if (!zooming && lastSpan && span < lastSpan * 0.99 &&
+        ((minFrom && r.from <= minFrom + 3600) ||
+         (maxTo && r.to >= maxTo - 3600))) {
+      r = (minFrom && r.from <= minFrom + 3600)
+        ? { from: r.from, to: r.from + lastSpan }
+        : { from: r.to - lastSpan, to: r.to };
+    } else if (!zooming || span >= (lastSpan || 0)) {
+      lastSpan = span;
+    }
     syncing = true;
     src.timeScale().setVisibleRange(r);
     dst.timeScale().setVisibleRange(r);
