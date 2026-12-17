@@ -322,6 +322,8 @@ function renderBiasChart(rows) {
   });
   mid.setData([{ time: data[0].time, value: 50 },
                { time: data[data.length - 1].time, value: 50 }]);
+  chart.priceScale("right").applyOptions(
+    { scaleMargins: { top: 0.05, bottom: 0.05 } });
   const lastT = data[data.length - 1].time;
   chart.timeScale().setVisibleRange({ from: lastT - 5 * 86400, to: lastT });
   return chart;
@@ -474,8 +476,9 @@ async function renderPriceChart(pair) {
   };
   candle.attachPrimitive(labelPrimitive);
   const n = bars.length;
+  // Last 120 hourly bars = 5 trading days.
   chart.timeScale().setVisibleRange({
-    from: bars[n - 1].time - 5 * 86400, to: bars[n - 1].time });
+    from: bars[Math.max(0, n - 120)].time, to: bars[n - 1].time });
   return chart;
 }
 function applyHash() {
