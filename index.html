@@ -280,6 +280,15 @@ async function renderPriceChart(pair) {
   let bars;
   try { bars = (await loadOhlc())[pair] || []; }
   catch (e) { el.textContent = "Price chart: " + e.message; return; }
+  // Drop NY-close weekend buckets (Sat/Sun). Twelve Data keeps emitting
+  // flat XAUUSD bars all weekend; left in, they compress the chart and
+  // Monday's Pivot would be computed from Sunday's near-zero range
+  // instead of Friday's. FX pairs have no weekend bars, so this is a
+  // no-op for them.
+  bars = bars.filter(b => {
+    const dow = new Date(nyDayKey(b.time) + "T00:00:00Z").getUTCDay();
+    return dow >= 1 && dow <= 5;
+  });
   if (!bars.length) { el.textContent = "Price chart: no OHLC data yet."; return; }
   const chart = LightweightCharts.createChart(el, {
     autoSize: true,
@@ -288,7 +297,22 @@ async function renderPriceChart(pair) {
     grid: { vertLines: { color: cssVar("--grid") },
             horzLines: { color: cssVar("--grid") } },
     timeScale: { timeVisible: true, secondsVisible: false,
-                 borderColor: cssVar("--border") },
+                 borderColor: cssVar("--border"),
+                 // Lightweight Charts renders axis ticks in UTC;
+                 // localization.timeFormatter only covers the crosshair.
+                 // Format ticks in JST explicitly (TickMarkType:
+                 // 0=Year, 1=Month, 2=DayOfMonth, 3=Time).
+                 tickMarkFormatter: (time, tickMarkType) => {
+                   const d = new Date(time * 1000);
+                   const f = opts => new Intl.DateTimeFormat("ja-JP",
+                     { timeZone: "Asia/Tokyo", ...opts }).format(d);
+                   if (tickMarkType === 0) return f({ year: "numeric" });
+                   if (tickMarkType === 1) return f({ month: "numeric" });
+                   if (tickMarkType === 2)
+                     return f({ month: "numeric", day: "numeric" });
+                   return f({ hour: "2-digit", minute: "2-digit",
+                              hourCycle: "h23" });
+                 } },
     rightPriceScale: { borderColor: cssVar("--border") },
     localization: {
       timeFormatter: t => new Date(t * 1000).toLocaleString("ja-JP", {
