@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Public Bias</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://unpkg.com/lightweight-charts@5.0.8/dist/lightweight-charts.standalone.production.js"></script>
 <style>
   :root {
     --bg: #ffffff; --fg: #111827; --muted: #6b7280; --sub: #374151;
@@ -37,7 +38,8 @@
   .panel .vals { font-size: 12px; color: var(--muted); margin-bottom: 4px; min-height: 15px; }
   .main-chart-container canvas { width: 100% !important; height: 300px !important; }
   #detail { display: none; }
-  #detail .detail-chart-container canvas { width: 100% !important; height: calc(100vh - 230px) !important; }
+  #detail .detail-chart-container canvas { width: 100% !important; height: calc((100vh - 290px) * 0.42) !important; }
+  #price-chart { width: 100%; height: calc((100vh - 290px) * 0.58); margin-top: 8px; }
   .back-btn { background: none; border: 1px solid var(--border); color: var(--fg); padding: 4px 12px; border-radius: 4px; cursor: pointer; font-size: 14px; margin-bottom: 8px; }
   .panel canvas { width: 100% !important; height: 220px !important; }
   summary { cursor: pointer; color: var(--sub); font-size: 13px; user-select: none; margin-top: 12px; }
@@ -232,11 +234,119 @@ function renderDetail(pair) {
     `<button class="back-btn" onclick="location.hash=''">← 一覧に戻る</button>` +
     `<h2 style="font-size:28px; margin:0 0 4px;">${pair}</h2>` +
     `<div class="latest" style="font-size:18px;">Price ${fmtPrice(pair, last.price)} / Average long ${fmtPct(avgVal)}</div>` +
-    `<div class="detail-chart-container"><canvas id="detail-canvas"></canvas></div>`;
+    `<div class="detail-chart-container"><canvas id="detail-canvas"></canvas></div>` +
+    `<div id="price-chart"></div>`;
   detail.style.display = "block";
   app.style.display = "none";
   makeChart(document.getElementById("detail-canvas"),
             prs.map(r => shortTs(r.ts)), prs.map(avgOf), prs.map(r => r.price));
+  renderPriceChart(pair);
+}
+
+// ---- Price chart (H1 candles + daily Pivot) below the Bias chart ----
+let ohlcCache = null;
+async function loadOhlc() {
+  if (ohlcCache) return ohlcCache;
+  const res = await fetch("data/ohlc.csv", { cache: "no-store" });
+  if (!res.ok) throw new Error("ohlc.csv HTTP " + res.status);
+  const lines = (await res.text()).trim().split(/\r?\n/).slice(1);
+  const byPair = {};
+  for (const line of lines) {
+    const [ts, pair, o, h, l, c] = line.split(",");
+    (byPair[pair] = byPair[pair] || []).push({
+      time: Math.floor(Date.parse(ts) / 1000),
+      open: +o, high: +h, low: +l, close: +c,
+    });
+  }
+  ohlcCache = byPair;
+  return byPair;
+}
+function nyDayKey(epochSec) {
+  // Trading day bucket by NY close (17:00 ET): bars at/after 17:00 ET
+  // belong to the next trading day.
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York", year: "numeric", month: "2-digit",
+    day: "2-digit", hour: "2-digit", hourCycle: "h23",
+  }).formatToParts(new Date(epochSec * 1000));
+  const p = {};
+  parts.forEach(x => p[x.type] = x.value);
+  let d = Date.UTC(+p.year, +p.month - 1, +p.day);
+  if (+p.hour >= 17) d += 86400000;
+  return new Date(d).toISOString().slice(0, 10);
+}
+async function renderPriceChart(pair) {
+  const el = document.getElementById("price-chart");
+  if (!el || typeof LightweightCharts === "undefined") return;
+  let bars;
+  try { bars = (await loadOhlc())[pair] || []; }
+  catch (e) { el.textContent = "Price chart: " + e.message; return; }
+  if (!bars.length) { el.textContent = "Price chart: no OHLC data yet."; return; }
+  const chart = LightweightCharts.createChart(el, {
+    autoSize: true,
+    layout: { background: { color: cssVar("--bg") }, textColor: cssVar("--fg"),
+              attributionLogo: true },
+    grid: { vertLines: { color: cssVar("--grid") },
+            horzLines: { color: cssVar("--grid") } },
+    timeScale: { timeVisible: true, secondsVisible: false,
+                 borderColor: cssVar("--border") },
+    rightPriceScale: { borderColor: cssVar("--border") },
+    localization: {
+      timeFormatter: t => new Date(t * 1000).toLocaleString("ja-JP", {
+        timeZone: "Asia/Tokyo", month: "numeric", day: "numeric",
+        hour: "2-digit", minute: "2-digit" }),
+    },
+  });
+  const candle = chart.addSeries(LightweightCharts.CandlestickSeries, {
+    upColor: "#000000", downColor: "#ffffff",
+    borderUpColor: "lime", borderDownColor: "lime",
+    wickUpColor: "lime", wickDownColor: "lime",
+  });
+  candle.setData(bars);
+  // Daily Pivot (classic, prev NY-close day H/L/C), segment per day.
+  const days = [];
+  for (const b of bars) {
+    const k = nyDayKey(b.time);
+    if (!days.length || days[days.length - 1].key !== k)
+      days.push({ key: k, start: b.time, end: b.time,
+                  high: b.high, low: b.low, close: b.close });
+    const d = days[days.length - 1];
+    d.end = b.time; d.high = Math.max(d.high, b.high);
+    d.low = Math.min(d.low, b.low); d.close = b.close;
+  }
+  const levels = [
+    ["PP", "#ffff00", (p, r) => p],
+    ["R1", "#ff0000", (p, r, h, l) => 2 * p - l],
+    ["R2", "#ff0000", (p, r) => p + r],
+    ["R3", "#ff0000", (p, r, h, l) => h + 2 * (p - l)],
+    ["R4", "#ff0000", (p, r, h, l) => h + 3 * (p - l)],
+    ["R5", "#ff0000", (p, r, h, l) => h + 4 * (p - l)],
+    ["S1", "#ffa500", (p, r, h) => 2 * p - h],
+    ["S2", "#ffa500", (p, r) => p - r],
+    ["S3", "#ffa500", (p, r, h, l) => l - 2 * (h - p)],
+    ["S4", "#ffa500", (p, r, h, l) => l - 3 * (h - p)],
+    ["S5", "#ffa500", (p, r, h, l) => l - 4 * (h - p)],
+  ];
+  for (const [name, color, fn] of levels) {
+    const data = [], markers = [];
+    for (let i = 1; i < days.length; i++) {
+      const prev = days[i - 1], cur = days[i];
+      const p = (prev.high + prev.low + prev.close) / 3;
+      const v = fn(p, prev.high - prev.low, prev.high, prev.low);
+      if (data.length) data.push({ time: cur.start - 1800 }); // gap
+      data.push({ time: cur.start, value: v }, { time: cur.end, value: v });
+      markers.push({ time: cur.end, position: "aboveBar", color,
+                     shape: "circle", text: name, size: 0 });
+    }
+    const line = chart.addSeries(LightweightCharts.LineSeries, {
+      color, lineWidth: 2, priceLineVisible: false,
+      lastValueVisible: false, crosshairMarkerVisible: false,
+    });
+    line.setData(data);
+    LightweightCharts.createSeriesMarkers(line, markers);
+  }
+  const n = bars.length;
+  chart.timeScale().setVisibleRange({
+    from: bars[Math.max(0, n - 120)].time, to: bars[n - 1].time });
 }
 function applyHash() {
   const hash = location.hash.slice(1);
