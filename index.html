@@ -262,7 +262,10 @@ function renderDetail(pair) {
   (async () => {
     const biasChart = renderBiasChart(all);
     const priceChart = await renderPriceChart(pair);
-    if (biasChart && priceChart) syncCharts(biasChart, priceChart);
+    if (biasChart && priceChart) {
+      const r = priceChart.timeScale().getVisibleRange();
+      syncCharts(biasChart, priceChart, r ? r.to : null);
+    }
   })();
 }
 function lwcOptions() {
@@ -363,11 +366,14 @@ function renderBiasChart(rows) {
   chart.timeScale().setVisibleRange({ from: lastT - 5 * 86400, to: lastT });
   return chart;
 }
-function syncCharts(a, b) {
+function syncCharts(a, b, maxTo) {
   let syncing = false;
   const link = (src, dst) => src.timeScale().subscribeVisibleTimeRangeChange(r => {
     if (syncing || !r) return;
+    // Never scroll past the latest bar (that reads as zooming).
+    if (maxTo && r.to > maxTo) r = { from: maxTo - (r.to - r.from), to: maxTo };
     syncing = true;
+    src.timeScale().setVisibleRange(r);
     dst.timeScale().setVisibleRange(r);
     syncing = false;
   });
