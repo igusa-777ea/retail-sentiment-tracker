@@ -44,6 +44,8 @@
   #bias-chart { width: 100%; height: calc(100vh - 300px); }
   .back-btn { background: none; border: 1px solid var(--border); color: var(--fg); padding: 4px 12px; border-radius: 4px; cursor: pointer; font-size: 14px; margin-bottom: 8px; }
   .panel canvas { width: 100% !important; height: 220px !important; }
+  .panel.wide { grid-column: 1 / -1; }
+  .panel.wide canvas { height: 300px !important; }
   summary { cursor: pointer; color: var(--sub); font-size: 13px; user-select: none; margin-top: 12px; }
   summary:hover { color: var(--fg); }
 </style>
@@ -76,6 +78,7 @@ function parseCsv(text) {
       dukascopy: num(c[idx.dukascopy_long_pct]),
       fxssi: num(c[idx.fxssi_long_pct]),
       ig: num(c[idx.ig_long_pct]),
+      bigboss: num(c[idx.bigboss_long_pct]),
       price: num(c[idx.price_close]),
     });
   }
@@ -198,6 +201,11 @@ async function render() {
             `<div class="vals">Long ${fmtPct(last.ig)} / Short ${fmtPct(last.ig == null ? null : 100 - last.ig)}</div>` +
             `<canvas class="sub-canvas"></canvas>` +
           `</div>` +
+          `<div class="panel wide bigboss-panel">` +
+            `<h3>BigBoss</h3>` +
+            `<div class="vals">Long ${fmtPct(last.bigboss)} / Short ${fmtPct(last.bigboss == null ? null : 100 - last.bigboss)}</div>` +
+            `<canvas class="sub-canvas"></canvas>` +
+          `</div>` +
         `</div>` +
       `</details>`;
 
@@ -221,6 +229,7 @@ async function render() {
 
         // IG Chart
         makeChart(subCanvases[1], labels, prs.map(r => r.ig), price);
+        makeChart(subCanvases[2], labels, prs.map(r => r.bigboss), price);
       }
     });
   }
