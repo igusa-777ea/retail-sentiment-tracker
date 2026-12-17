@@ -59,7 +59,10 @@ OHLC_HEADER = ["bar_start_jst", "pair", "open", "high", "low", "close"]
 OHLC_BUFFER = []
 CSV_HEADER = ["timestamp_jst", "pair", "myfxbook_long_pct",
               "dukascopy_long_pct", "fxssi_long_pct", "ig_long_pct",
-              "price_close"]
+              "price_close", "bigboss_long_pct"]
+PREV_CSV_HEADER = ["timestamp_jst", "pair", "myfxbook_long_pct",
+                   "dukascopy_long_pct", "fxssi_long_pct", "ig_long_pct",
+                   "price_close"]
 OLD_CSV_HEADER = ["timestamp_jst", "pair", "myfxbook_long_pct",
                   "dukascopy_long_pct", "price_close"]
 
@@ -292,12 +295,52 @@ def fetch_ig():
     return result
 
 
+BIGBOSS_URL = "https://www.bigboss-financial.com/position"
+BIGBOSS_SYMBOLS = {"XAUUSD": "GOLD_USD"}
+
+
+def fetch_bigboss():
+    # BigBoss Open Position page: long % embedded in Chart.js datasets.
+    # Watch-only column; not part of the average.
+    result = {}
+    try:
+        status, body = http_get(BIGBOSS_URL, timeout=20)
+        if status != 200:
+            log(f"bigboss: HTTP {status}")
+            return result
+        text = body.decode("utf-8", errors="replace")
+        found = {}
+        for m in re.finditer(
+                r'labels: \[([^\]]*)\],\s*datasets: \[\s*\{\s*'
+                r'label: "Long",\s*data: \[([^\]]*)\]', text):
+            labels = [x.strip().strip('"') for x in m.group(1).split(",")]
+            vals = [x.strip().strip('"') for x in m.group(2).split(",")]
+            for lab, val in zip(labels, vals):
+                try:
+                    found[lab] = float(val)
+                except ValueError:
+                    pass
+        for pair in PAIRS:
+            sym = BIGBOSS_SYMBOLS.get(pair, pair)
+            v = found.get(sym)
+            if v is not None and 0 <= v <= 100:
+                result[pair] = v
+    except Exception as e:  # noqa: BLE001
+        log(f"bigboss: fetch failed: {type(e).__name__}: {e}")
+    log(f"bigboss: parsed {len(result)}/{len(PAIRS)} pairs")
+    return result
+
+
 def migrate_csv_rows(header, rows):
     # Old schema -> new schema: rewrite the header and pad existing rows
     # with empty fxssi_long_pct / ig_long_pct before price_close.
     # Returns (header, rows, migrated). Row count and values are preserved.
     if header == CSV_HEADER:
         return header, rows, False
+    if header == PREV_CSV_HEADER:
+        migrated = [(list(row) + [""] * len(CSV_HEADER))[:len(CSV_HEADER)]
+                    for row in rows]
+        return list(CSV_HEADER), migrated, True
     if header != OLD_CSV_HEADER:
         return header, rows, False
     migrated = []
@@ -306,7 +349,7 @@ def migrate_csv_rows(header, rows):
             migrated.append(list(row)[:len(CSV_HEADER)])
             continue
         padded = (list(row) + [""] * len(OLD_CSV_HEADER))[:len(OLD_CSV_HEADER)]
-        migrated.append(padded[:4] + ["", ""] + [padded[4]])
+        migrated.append(padded[:4] + ["", ""] + [padded[4], ""])
     return list(CSV_HEADER), migrated, True
 
 # ------------------------------------------------------------------- price
@@ -571,12 +614,12 @@ def _missing_target_cells(row):
     return False
 
 
-def _apply_backfill(rows, hour_keys, prices, fxssi, ig):
+def _apply_backfill(rows, hour_keys, prices, fxssi, ig, bigboss=None):
     # Fills missing (empty) cells in existing rows with retrieved values
     filled_count = 0
     for row in rows:
-        if len(row) < 7:
-            row.extend([''] * (7 - len(row)))
+        if len(row) < 8:
+            row.extend([''] * (8 - len(row)))
         ts = row[0]
         pair = row[1]
         row_key = _hour_key(ts)
@@ -589,6 +632,9 @@ def _apply_backfill(rows, hour_keys, prices, fxssi, ig):
                 filled_count += 1
             if not row[5].strip() and ig and ig.get(pair) is not None:
                 row[5] = fmt_pct(ig.get(pair))
+                filled_count += 1
+            if not row[7].strip() and bigboss and bigboss.get(pair) is not None:
+                row[7] = fmt_pct(bigboss.get(pair))
                 filled_count += 1
     return filled_count
 
@@ -659,10 +705,11 @@ def main():
     # Execute fetches
     fxssi = fetch_fxssi()
     ig = fetch_ig()
+    bigboss = fetch_bigboss()
     prices = fetch_prices(now_utc)
 
     if need_backfill:
-        filled = _apply_backfill(rows, backfill_keys, prices, fxssi, ig)
+        filled = _apply_backfill(rows, backfill_keys, prices, fxssi, ig, bigboss)
         if filled > 0:
             log(f"[main] Backfilled {filled} cells. Saving changes.")
             with open(CSV_PATH, "w", newline="", encoding="utf-8") as f:
@@ -689,6 +736,7 @@ def main():
                     continue
                 fxssi_val = fxssi.get(pair) if fxssi else None
                 ig_val = ig.get(pair) if ig else None
+                bb_val = bigboss.get(pair) if bigboss else None
                 p_val = prices.get(pair) if prices else None
                 
                 writer.writerow([
@@ -699,6 +747,7 @@ def main():
                     fmt_pct(fxssi_val),
                     fmt_pct(ig_val),
                     fmt_price(pair, p_val),
+                    fmt_pct(bb_val),
                 ])
                 new_rows_count += 1
         log(f"[main] Added {new_rows_count} missing records to {CSV_PATH}")
@@ -709,7 +758,7 @@ def main():
                 reader = csv.reader(f)
                 header = next(reader)
                 rows = list(reader)
-            filled = _apply_backfill(rows, backfill_keys, prices, fxssi, ig)
+            filled = _apply_backfill(rows, backfill_keys, prices, fxssi, ig, bigboss)
             if filled > 0:
                 with open(CSV_PATH, "w", newline="", encoding="utf-8") as f:
                     writer = csv.writer(f)
